@@ -1,0 +1,40 @@
+import { CircleCheck, FileCheck2, FilePlus2, FolderKanban, LayoutDashboard, MessageCircleQuestion, WandSparkles } from 'lucide-react'
+import { CommandPalette } from './ui/command-palette'
+import type { CommandItem } from './ui/command-palette'
+import type { Project } from '../types'
+
+type Page = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client studio'
+
+const pages: Array<{ name: Page; icon: typeof FilePlus2; text: string }> = [
+  { name: 'Overview', icon: LayoutDashboard, text: 'Your workspace at a glance' },
+  { name: 'Projects', icon: FolderKanban, text: 'Board and list of all work' },
+  { name: 'Clarifications', icon: MessageCircleQuestion, text: 'Questions to resolve' },
+  { name: 'Approvals', icon: CircleCheck, text: 'Briefs ready for a decision' },
+  { name: 'New brief', icon: FilePlus2, text: 'Turn a request into a brief' },
+  { name: 'Client studio', icon: WandSparkles, text: 'Build a brief step by step' },
+]
+
+export default function AppSearch({ projects, onView, onOpen }: {
+  projects: Project[]
+  onView: (page: Page) => void
+  onOpen: (project: Project) => void
+}) {
+  const items: CommandItem[] = [
+    ...pages.map(({ name, icon: Icon, text }) => ({
+      id: name, group: 'Go to', title: name, subtitle: text,
+      icon: <Icon className="size-4" />, onSelect: () => onView(name),
+    })),
+    ...projects.map((project) => ({
+      id: project.id, group: 'Projects', title: project.title,
+      subtitle: `${project.client} · ${project.status}`,
+      icon: <FileCheck2 className="size-4" />,
+      preview: {
+        description: project.originalRequest,
+        details: [['Status', project.status], ['Updated', project.updatedAt]] as [string, string][],
+      },
+      onSelect: () => onOpen(project),
+    })),
+  ]
+
+  return <CommandPalette items={items} triggerLabel="Search anything" />
+}
