@@ -18,6 +18,8 @@ import UiverseLoader from './components/ui/uiverse-loader'
 import LiquidGlassSidebar from './components/ui/liquid-glass-sidebar'
 import type { GlassNavGroup } from './components/ui/liquid-glass-sidebar'
 import BriefBento from './components/ui/brief-bento'
+import AppSearch from './components/AppSearch'
+import ProjectsBoard from './components/ProjectsBoard'
 
 type View = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client studio'
 type Session = { token: string; user: ApiUser }
@@ -88,7 +90,9 @@ function App() {
     const timer = window.setTimeout(() => setToast(''), 2600)
     return () => window.clearTimeout(timer)
   }, [toast])
-
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', Boolean(session))
+}, [session])
   if (!session) return <PendulumAuthScreen onAuthenticated={setSession} onDemo={() => setSession({ token: '', user: { id: 'demo-user', name: workspaceProfile.name, email: workspaceProfile.email, role: 'freelancer' } })} />
 
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? null
@@ -129,11 +133,11 @@ function App() {
     <div className="app-shell">
       <Sidebar view={view} setView={(next) => { setView(next); setSelectedProjectId(null); setMobileNav(false) }} open={mobileNav} onLogout={() => setSession(null)} />
       <main className="main-shell">
-        <Topbar onMenu={() => setMobileNav((open) => !open)} onCreate={() => { setView('New brief'); setSelectedProjectId(null) }} />
+        <Topbar onMenu={() => setMobileNav((open) => !open)} onCreate={() => { setView('New brief'); setSelectedProjectId(null) }} search={<AppSearch projects={projects} onOpen={openProject} onView={(next) => { setView(next); setSelectedProjectId(null) }} />} />
         <AnimatePresence mode="wait">
           <motion.div key={`${view}-${selectedProjectId ?? 'none'}`} className="page-wrap" {...fadeUp}>
             {view === 'Overview' && <Overview projects={projects} onOpen={openProject} onCreate={() => setView('New brief')} onStudio={() => setView('Client studio')} />}
-            {view === 'Projects' && (selectedProject ? <ProjectDetail project={selectedProject} onBack={() => setSelectedProjectId(null)} onUpdate={updateProject} onDuplicate={() => duplicateProject(selectedProject)} onToast={setToast} /> : <ProjectsView projects={projects} onOpen={openProject} onCreate={() => setView('New brief')} />)}
+            {view === 'Projects' && (selectedProject ? <ProjectDetail project={selectedProject} onBack={() => setSelectedProjectId(null)} onUpdate={updateProject} onDuplicate={() => duplicateProject(selectedProject)} onToast={setToast} /> : <ProjectsBoard projects={projects} onUpdate={updateProject}><ProjectsView projects={projects} onOpen={openProject} onCreate={() => setView('New brief')} /></ProjectsBoard>)}
             {view === 'Clarifications' && <QueueView kind="clarification" projects={projects} onOpen={openProject} />}
             {view === 'Approvals' && <QueueView kind="approval" projects={projects} onOpen={openProject} />}
             {view === 'New brief' && <NewBrief onCancel={() => setView('Overview')} onAnalyze={createBrief} />}
@@ -242,8 +246,8 @@ function Sidebar({ view, setView, open, onLogout }: { view: View; setView: (view
   )
 }
 
-function Topbar({ onMenu, onCreate }: { onMenu: () => void; onCreate: () => void }) {
-  return <header className="topbar"><button className="mobile-menu" onClick={onMenu}><Menu size={20} /></button><div className="crumb"><span>Workspace</span><ChevronRight size={14} /><strong>Freelancer home</strong></div><div className="topbar-actions"><div className="top-search"><Search size={16} /><span>Search anything</span><kbd>⌘ K</kbd></div><button className="icon-button"><Bell size={18} /><i /></button><button className="primary-button top-create" onClick={onCreate}><Plus size={17} /> New brief</button></div></header>
+function Topbar({ onMenu, onCreate, search }: { onMenu: () => void; onCreate: () => void; search: React.ReactNode }) {
+  return <header className="topbar"><button className="mobile-menu" onClick={onMenu}><Menu size={20} /></button><div className="crumb"><span>Workspace</span><ChevronRight size={14} /><strong>Freelancer home</strong></div><div className="topbar-actions">{search}<button className="icon-button"><Bell size={18} /><i /></button><button className="primary-button top-create" onClick={onCreate}><Plus size={17} /> New brief</button></div></header>
 }
 
 function Overview({ projects, onOpen, onCreate, onStudio }: { projects: Project[]; onOpen: (project: Project) => void; onCreate: () => void; onStudio: () => void }) {

@@ -1,0 +1,53 @@
+/* Dark theme for the logged-in app. Active only while <html> has class "dark".
+   Import this AFTER redesign.css. */
+
+.dark { color-scheme: dark; }
+.dark body { background: #0c0f1d; }
+
+/* Small reset for the 21st.dev components (this project has no Tailwind preflight).
+   Kept in the base layer so Tailwind classes still win. */
+@layer base {
+  [aria-label="Command palette"] :is(ul, dl, dd, p, h3) { margin: 0; padding: 0; list-style: none; }
+  [aria-label="Command palette"] input { border: 0; color: inherit; }
+  .kanban-wrap button, [aria-label="Command palette"] button { background: transparent; padding: 0; }
+}
+/* The kanban "Add task" button has no action, so hide it */
+.kanban-wrap [data-kanban-column] > button { display: none; }
+
+/* ---------- Frame, top bar, text ---------- */
+.dark .app-shell .main-shell { background: #121524; color: #e8eaf2; }
+.dark .app-shell .topbar { background: #121524; border-color: #272c42; backdrop-filter: none; }
+@media (min-width: 801px) { .dark .app-shell .topbar { z-index: 40; } }
+.dark .app-shell .content-column:not(.bento-column) :is(h1, h2, h3),
+.dark .app-shell :is(.crumb strong, .project-main strong, .requirement-title strong, .history-item strong, .review-list strong) { color: #f1f3f8; }
+.dark .app-shell :is(.lede, .crumb, .section-kicker, .row-date, .detail-meta, .field-label, .question-item p, .requirement-content p,
+  .form-intro p, .studio-step-heading p, .history-item p, .original-mini p, .original-panel blockquote, .checklist em,
+  .project-main small, .queue-copy p, .queue-copy small, .classification-legend, .analysis-aside li) { color: #a9b0c6; }
+
+/* ---------- Cards, panels, rows ---------- */
+.dark .app-shell :is(.panel, .metric-card, .queue-card, .quick-start, .analysis-aside, .original-mini, .requirement-row) {
+  background: #1a1e30; border-color: #2a3047; color: #e8eaf2;
+}
+.dark .app-shell .project-row { border-color: #2a3047; }
+.dark .app-shell .project-row:hover { background: #232841; }
+.dark .app-shell :is(.table-header, .form-intro, .form-footer, .detail-tabs, .question-item, .checklist button,
+  .history-item, .review-list, .review-list > div) { border-color: #2a3047; }
+
+/* ---------- Inputs and buttons ---------- */
+.dark .app-shell :is(.field-label input, .field-label textarea, .field-label select, .large-textarea, .search-field,
+  .edit-requirement input) { background: #121524; border-color: #303752; color: #f1f3f8; }
+.dark .app-shell .search-field input { color: #f1f3f8; }
+.dark .app-shell :is(.outline-button, .filter-button, .icon-button.bordered, .requirement-menu, .segmented,
+  .recommend-button) { background: #1f2438; border-color: #343b57; color: #d5d9e8; }
+.dark .app-shell .requirement-menu button { color: #d5d9e8; }
+.dark .app-shell :is(.quiet-button:hover, .icon-button:hover, .requirement-menu button:hover) { background: #272d45; color: #fff; }
+.dark .app-shell .segmented button.selected { background: #343b57; color: #fff; }
+
+/* ---------- Client studio ---------- */
+.dark .app-shell :is(.type-grid, .option-grid, .theme-grid) > button { background: #1f2438; border-color: #343b57; }
+.dark .app-shell :is(.type-grid, .option-grid, .theme-grid) strong { color: #e8eaf2; }
+.dark .app-shell :is(.type-grid, .option-grid, .theme-grid) > button.selected { border-color: #d85d38; background: #33232a; }
+.dark .app-shell .studio-progress button span { background: #1f2438; border-color: #343b57; }
+.dark .app-shell .studio-progress button.active span { background: #d85d38; border-color: #d85d38; }
+.dark .app-shell .review-note { background: #1d2a2a; color: #b7cdb9; }
+.dark .app-shell .review-note strong { color: #d3e6d4; }
