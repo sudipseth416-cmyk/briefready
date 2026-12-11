@@ -1,0 +1,66 @@
+/* After-login redesign. Everything is scoped to .app-shell,
+   so the landing page and sign-in form are not affected.
+   The dashboard hero (.hero-card) is intentionally left alone. */
+
+/* ---------- Dark sidebar ---------- */
+.app-shell .sidebar { background: #173342; border-right: 0; color: #dbe5e8; }
+.app-shell .brand { color: #fff; }
+.app-shell .workspace-switcher { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.1); }
+.app-shell .workspace-switcher strong,
+.app-shell .sidebar-footer strong { color: #fff; }
+.app-shell .workspace-switcher small,
+.app-shell .sidebar-footer small,
+.app-shell .sidebar-label,
+.app-shell .shortcut { color: #93a9b3; }
+.app-shell .nav-item { color: #c3d1d6; font-size: 13px; }
+.app-shell .nav-item:hover { background: rgba(255,255,255,.08); color: #fff; }
+.app-shell .nav-item.active { background: #d85d38; color: #fff; box-shadow: 0 6px 16px rgba(0,0,0,.2); }
+.app-shell .sidebar-tip { background: rgba(255,255,255,.07); }
+.app-shell .sidebar-tip strong { color: #fff; }
+.app-shell .sidebar-tip p { color: #a9bcc4; }
+.app-shell .sidebar-footer { border-top-color: rgba(255,255,255,.12); }
+.app-shell .avatar-navy { background: #3b6277; }
+
+/* Keep the sidebar and top bar in view on larger screens */
+@media (min-width: 801px) {
+  .app-shell .sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .app-shell .topbar { position: sticky; top: 0; z-index: 8; }
+}
+
+/* ---------- Cards and panels ---------- */
+.app-shell .panel,
+.app-shell .metric-card,
+.app-shell .queue-card {
+  background: #fff;
+  border: 1px solid #e8e2d9;
+  border-radius: 18px;
+  box-shadow: 0 6px 22px rgba(23,51,66,.06);
+}
+.app-shell .metric-card { border-top: 3px solid #d85d38; }
+.app-shell .metric-card:nth-child(2) { border-top-color: #d9a167; }
+.app-shell .metric-card:nth-child(3) { border-top-color: #587a93; }
+.app-shell .metric-card:nth-child(4) { border-top-color: #6f8967; }
+.app-shell .metric-delta { font-size: 12px; color: #7f8b8f; }
+.app-shell .panel h3 { font-size: 19px; }
+.app-shell .project-main strong { font-size: 14px; }
+.app-shell .project-main small { font-size: 12px; color: #7f8b8f; }
+.app-shell .quick-start { background: #fff; border-radius: 18px; }
+
+/* ---------- Clarifications and approvals list ---------- */
+.app-shell .queue-list { display: grid; gap: 14px; }
+.app-shell .queue-card { display: flex; align-items: center; gap: 20px; width: 100%; padding: 22px; text-align: left; }
+.app-shell .queue-number { font-family: 'DM Mono', monospace; font-size: 24px; color: #d85d38; }
+.app-shell .queue-copy { flex: 1; display: grid; gap: 6px; }
+.app-shell .queue-copy p { margin: 0; font-size: 13px; color: #6f7c82; }
+.app-shell .queue-copy small { color: #8d979a; }
+
+/* ---------- Buttons, inputs, text ---------- */
+.app-shell .primary-button,
+.app-shell .outline-button { border-radius: 12px; font-size: 12px; }
+.app-shell .field-label { font-size: 12px; }
+.app-shell .field-label input { height: 44px; font-size: 13px; border-radius: 10px; }
+.app-shell .large-textarea,
+.app-shell .small-textarea { font-size: 13px; border-radius: 10px; }
+.app-shell .lede { font-size: 15px; }
+.app-shell .question-item p,
+.app-shell .requirement-content p { font-size: 12px; }

@@ -15,6 +15,9 @@ import type { AnalysisData, ApiUser } from './api'
 import AetherFlowHero from './components/ui/aether-flow-hero'
 import PendulumWipeHero from './components/ui/pendulum-wipe-hero'
 import UiverseLoader from './components/ui/uiverse-loader'
+import LiquidGlassSidebar from './components/ui/liquid-glass-sidebar'
+import type { GlassNavGroup } from './components/ui/liquid-glass-sidebar'
+import BriefBento from './components/ui/brief-bento'
 
 type View = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client studio'
 type Session = { token: string; user: ApiUser }
@@ -193,22 +196,50 @@ function AuthScreen({ onAuthenticated, onDemo }: { onAuthenticated: (session: Se
 }
 
 function Sidebar({ view, setView, open, onLogout }: { view: View; setView: (view: View) => void; open: boolean; onLogout: () => void }) {
-  return <aside className={`sidebar ${open ? 'sidebar-open' : ''}`}>
-    <div className="brand"><div className="brand-mark"><Sparkles size={16} strokeWidth={2.5} /></div><span>briefready</span></div>
-    <div className="workspace-switcher"><div className="avatar avatar-coral">{workspaceProfile.initials}</div><div><strong>{workspaceProfile.name}</strong><small>{workspaceProfile.role}</small></div><ChevronDown size={15} /></div>
-    <div className="sidebar-label">Workspace</div>
-    <nav className="nav-list">
-      {navItems.map((item) => { const Icon = iconMap[item.icon]; return <button className={`nav-item ${view === item.label ? 'active' : ''}`} key={item.label} onClick={() => setView(item.label as View)}><Icon size={18} /><span>{item.label}</span>{item.label === 'Clarifications' && <span className="nav-count">3</span>}</button> })}
-    </nav>
-    <div className="sidebar-label sidebar-label-space">Create</div>
-    <button className={`nav-item ${view === 'New brief' ? 'active' : ''}`} onClick={() => setView('New brief')}><FilePlus2 size={18} /><span>New brief</span><span className="shortcut">N</span></button>
-    <button className={`nav-item ${view === 'Client studio' ? 'active' : ''}`} onClick={() => setView('Client studio')}><WandSparkles size={18} /><span>Client studio</span></button>
-    <div className="sidebar-bottom">
-      <div className="sidebar-tip"><div className="tip-icon"><Zap size={16} /></div><div><strong>Make it clear</strong><p>Good briefs make good work feel easy.</p></div></div>
-      <button className="nav-item"><Settings2 size={18} /><span>Settings</span></button>
-      <div className="sidebar-footer"><div className="avatar avatar-navy">{workspaceProfile.initials}</div><div><strong>{workspaceProfile.name}</strong><small>{workspaceProfile.email}</small></div><button className="logout-button" onClick={onLogout} title="Sign out"><LogOut size={16} /></button></div>
-    </div>
-  </aside>
+  const viewNames = ['Overview', 'Projects', 'Clarifications', 'Approvals', 'New brief', 'Client studio']
+  const groups: GlassNavGroup[] = [
+    {
+      label: 'Workspace',
+      items: navItems.map((item) => {
+        const Icon = iconMap[item.icon]
+        return { id: item.label, label: item.label, href: '#', icon: <Icon />, badge: item.label === 'Clarifications' ? '3 open' : undefined }
+      }),
+    },
+    {
+      label: 'Create',
+      items: [
+        { id: 'New brief', label: 'New brief', href: '#', icon: <FilePlus2 /> },
+        { id: 'Client studio', label: 'Client studio', href: '#', icon: <WandSparkles /> },
+      ],
+    },
+    {
+      label: 'Account',
+      items: [
+        { id: 'Settings', label: 'Settings', href: '#', icon: <Settings2 /> },
+        { id: 'Sign out', label: 'Sign out', href: '#', icon: <LogOut /> },
+      ],
+    },
+  ]
+  return (
+    <aside className={`glass-rail ${open ? 'sidebar-open' : ''}`}>
+      <LiquidGlassSidebar
+        groups={groups}
+        activeId={view}
+        brand="briefready"
+        brandDetail={workspaceProfile.role}
+        brandIcon={<Sparkles />}
+        account={{ name: workspaceProfile.name, detail: workspaceProfile.email, initials: workspaceProfile.initials, href: '#profile' }}
+        glass={{ blur: 16, opacity: 0.55, tint: '#171a22' }}
+        theme="dark"
+        accent="#ff8a5c"
+        onNavigate={(item, event) => {
+          event.preventDefault()
+          if (item.id === 'Sign out') onLogout()
+          else if (viewNames.includes(item.id)) setView(item.id as View)
+        }}
+      />
+    </aside>
+  )
 }
 
 function Topbar({ onMenu, onCreate }: { onMenu: () => void; onCreate: () => void }) {
@@ -216,24 +247,17 @@ function Topbar({ onMenu, onCreate }: { onMenu: () => void; onCreate: () => void
 }
 
 function Overview({ projects, onOpen, onCreate, onStudio }: { projects: Project[]; onOpen: (project: Project) => void; onCreate: () => void; onStudio: () => void }) {
-  const awaiting = projects.filter((project) => project.status === 'Awaiting clarification').length
-  const approved = projects.filter((project) => project.status === 'Approved').length
-  const draft = projects.filter((project) => project.status === 'Draft').length
-  const priorityProject = projects.find((project) => project.status === 'Awaiting clarification') ?? projects[0]
-  const currentDate = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date())
-  return <div className="content-column">
-    <section className="welcome-row">
-      <div><div className="eyebrow"><span className="eyebrow-dot" /> {currentDate}</div><h1>Good morning, {workspaceProfile.name.split(' ')[0]} <span className="wave">✦</span></h1><p className="lede">Let’s turn a little uncertainty into a lot of momentum.</p></div>
-      <button className="quiet-button"><BookOpen size={16} /> Read the guide</button>
-    </section>
-    <section className="hero-card">
-      <div className="hero-copy"><div className="pill pill-light"><Sparkles size={14} /> Your workspace at a glance</div><h2>Clarity is a<br /><em>competitive edge.</em></h2><p>Bring every decision into the open before the work begins. Your best projects start here.</p><button className="dark-button" onClick={onCreate}>Create a new brief <ArrowUpRight size={16} /></button></div>
-      <div className="hero-art"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="art-note art-note-top"><span className="mini-check"><Check size={12} /></span> scope is clear</div><div className="art-note art-note-mid"><span className="mini-icon"><Sparkles size={12} /></span> less back & forth</div><div className="paper-stack"><div className="paper paper-back" /><div className="paper paper-front"><div className="paper-line paper-line-title" /><div className="paper-line" /><div className="paper-line short" /><div className="paper-check"><Check size={11} /></div><div className="paper-line" /><div className="paper-line shorter" /></div></div><div className="art-stamp">BR<br /><span>clear</span></div></div>
-    </section>
-    <section className="metric-grid"><Metric label="Total projects" value={projects.length} delta="All your active work" icon={FolderKanban} tone="coral" /><Metric label="Awaiting clarity" value={awaiting} delta="Questions need answers" icon={MessageCircleQuestion} tone="amber" /><Metric label="In progress" value={draft + 1} delta="Moving forward" icon={Gauge} tone="blue" /><Metric label="Approved briefs" value={approved} delta="Ready to build" icon={CircleCheck} tone="green" /></section>
-    <section className="dashboard-grid"><div className="panel recent-panel"><div className="panel-heading"><div><div className="section-kicker">Your work</div><h3>Recent projects</h3></div><button className="text-button" onClick={() => onOpen(projects[0])}>View all <ArrowUpRight size={15} /></button></div><div className="project-list">{projects.slice(0, 3).map((project) => <ProjectRow key={project.id} project={project} onClick={() => onOpen(project)} />)}</div></div><div className="panel next-panel"><div className="section-kicker">Next best action</div><h3>Keep the momentum going</h3><div className="next-illustration"><div className="spark spark-a">✦</div><div className="next-card"><div className="next-card-bar" /><div className="next-card-lines"><span /><span /><span /></div><CheckCircle2 size={24} /></div></div><p>Answering {priorityProject?.questions.length ?? 0} questions on {priorityProject?.title ?? 'your next project'} could get it ready for approval.</p><button className="outline-button" onClick={() => onOpen(priorityProject)}>Review clarifications <ArrowUpRight size={15} /></button></div></section>
-    <section className="quick-start"><div><div className="section-kicker">Start somewhere new</div><h3>What are you working on?</h3></div><div className="quick-actions"><button onClick={onCreate}><span className="quick-icon quick-icon-coral"><FilePlus2 size={19} /></span><span><strong>Client request</strong><small>Turn a vague idea into a brief</small></span><ArrowUpRight size={16} /></button><button onClick={onStudio}><span className="quick-icon quick-icon-blue"><PanelLeft size={19} /></span><span><strong>From scratch</strong><small>Build it together in Client Studio</small></span><ArrowUpRight size={16} /></button></div></section>
-  </div>
+  return (
+    <div className="content-column bento-column">
+      <BriefBento
+        firstName={workspaceProfile.name.split(' ')[0]}
+        projects={projects}
+        onOpen={onOpen}
+        onCreate={onCreate}
+        onStudio={onStudio}
+      />
+    </div>
+  )
 }
 
 function Metric({ label, value, delta, icon: Icon, tone }: { label: string; value: number; delta: string; icon: LucideIcon; tone: string }) { return <motion.div className="metric-card" whileHover={{ y: -3 }}><div className={`metric-icon metric-${tone}`}><Icon size={18} /></div><div className="metric-value">{value}</div><div className="metric-label">{label}</div><div className="metric-delta">{delta}</div></motion.div> }
