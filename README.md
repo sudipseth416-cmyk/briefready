@@ -4,22 +4,27 @@ BriefReady turns unclear project requests into reviewable, approval-ready briefs
 
 ## Run locally
 
-```bash
-npm install
-copy .env.example .env
-npm run dev:full
-```
+1. Create a Supabase project and run `supabase/migrations/202612120001_initial_schema.sql` in the Supabase SQL Editor.
+2. Add the Supabase Project URL and publishable key to `.env` as `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+3. Install dependencies and start the frontend and analysis API:
 
-The app now includes an Express API backed by Node's built-in SQLite support. It provides registration, login, JWT sessions, protected project CRUD, explicit approvals, and server-side request analysis. The React app has a live account screen, backend project loading/saving, and server-side assisted analysis. Gemini is the preferred AI provider; add `GEMINI_API_KEY` to `.env` for live structured analysis. The default model is `gemini-3.5-flash-lite`; override `GEMINI_MODEL` if your Google project exposes a different current model. If no AI key is configured, analysis uses the validated structured fallback instead of failing.
+   ```bash
+   npm install
+   npm run dev:full
+   ```
 
-For frontend-only work, use `npm run dev`. For the API alone, use `npm run server`.
+4. Open `http://localhost:5173` and create an account. Confirm the email before signing in.
 
-The API creates `server/data/briefready.db` on first start. The database is local and ignored by source control. Node 22.5+ is required for the built-in `node:sqlite` runtime.
+The React app uses Supabase Auth and PostgreSQL. Row Level Security scopes projects, requirements, and approvals to the signed-in owner. The Express API verifies Supabase access tokens before analysis requests. Keep API secret keys and AI provider keys on the server; never expose them through `VITE_` variables.
 
-## Project records
+The **Explore demo workspace** uses sample data in browser memory and does not read or write Supabase account records.
 
-Implementation decisions and completed work are tracked in `records/implementation-log.md`.
+The Express API listens on port 4000. Set `GEMINI_API_KEY` (or `OPENAI_API_KEY`) in `.env` for live structured analysis. If no AI key is set, the API uses the structured fallback.
+
+## Existing local data
+
+The previous development version stored accounts and projects in SQLite. This version no longer reads that local database. Existing records are not migrated automatically; export and import them separately if you need to preserve them.
 
 ## Production follow-up
 
-Remaining production work includes protected client sharing, password reset/email verification, rate limiting, migration management, and PDF/Markdown/DOCX export.
+Before launch, configure custom SMTP and production redirect URLs, set `CLIENT_ORIGIN` to the deployed app, use a production hosting provider for the API, and review backups, monitoring, rate limits, and account recovery flows.
