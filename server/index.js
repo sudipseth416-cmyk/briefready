@@ -6,6 +6,14 @@ const { z } = require('zod')
 const { analyzeRequest } = require('./analysis')
 
 const app = express()
+
+// Turns a mail error into advice, and logs the real reason in the server terminal.
+function mailProblem(error) {
+  console.error(`[api] Gmail delivery failed: ${error.code || ''} ${error.message}`)
+  return error.code === 'EAUTH'
+    ? 'Gmail rejected the sign-in. Check GMAIL_USER and GMAIL_APP_PASSWORD in .env.'
+    : 'Gmail could not be reached. See the server terminal for the reason.'
+}
 const port = Number(process.env.PORT || 4000)
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
 const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -106,9 +114,8 @@ app.post('/api/project-invitations', requireVerifiedUser, async (req, res) => {
       ].join('\n'),
     })
     return res.json({ sent: true })
-  } catch {
-    console.error('[api] Gmail invitation email delivery failed')
-    return res.status(502).json({ error: 'Project access is saved, but email delivery failed' })
+  } catch (error) {
+    return res.status(502).json({ error: mailProblem(error) })
   }
 })
 
@@ -121,7 +128,7 @@ app.post('/api/project-replies', requireVerifiedUser, async (req, res) => {
   }).safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'A client email and message are required' })
   if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
-    return res.status(503).json({ error: 'Email delivery is not configured' })
+    return res.status(503).json({ error: 'Add GMAIL_USER and GMAIL_APP_PASSWORD to .env, then restart the server.' })
   }
   try {
     const transporter = nodemailer.createTransport({
@@ -135,9 +142,8 @@ app.post('/api/project-replies', requireVerifiedUser, async (req, res) => {
       text: `${parsed.data.message}\n\nSent by ${req.user.email} through BriefReady.`,
     })
     return res.json({ sent: true })
-  } catch {
-    console.error('[api] Gmail client reply delivery failed')
-    return res.status(502).json({ error: 'Unable to email the client right now' })
+  } catch (error) {
+    return res.status(502).json({ error: mailProblem(error) })
   }
 })
 
