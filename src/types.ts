@@ -23,6 +23,8 @@ export interface Project {
   requirements: Requirement[]
   questions: string[]
   deliverables: string[]
+  clientEmail?: string
+  clientPhone?: string
 }
 
 export interface StudioDraft {
@@ -43,4 +45,19 @@ export interface StudioDraft {
   deadline: string
   budget: string
   notes: string
+  freelancerEmail: string
+  clientPhone: string
+}
+
+export interface ProjectMessage {
+  id: string
+  projectId: string
+  projectTitle: string
+  senderId: string
+  senderName: string
+  senderEmail: string
+  senderRole: 'freelancer' | 'client'
+  messageType: 'message' | 'approval_request' | 'approval_response'
+  body: string
+  createdAt: string
 }

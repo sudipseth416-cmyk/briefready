@@ -1,6 +1,7 @@
 require('dotenv').config()
 const express = require('express')
 const cors = require('cors')
+const nodemailer = require('nodemailer')
 const { z } = require('zod')
 const { analyzeRequest } = require('./analysis')
 
@@ -40,7 +41,7 @@ async function requireVerifiedUser(req, res, next) {
     if (!user.id || !(user.email_confirmed_at || user.confirmed_at)) {
       return res.status(403).json({ error: 'Verify your email before using this feature' })
     }
-    req.user = { id: user.id, email: user.email }
+    req.user = { id: user.id, email: user.email, role: user.user_metadata?.role === 'client' ? 'client' : 'freelancer' }
     return next()
   } catch {
     console.error('[api] Supabase session verification request failed')
@@ -58,6 +59,85 @@ app.post('/api/analyze', requireVerifiedUser, async (req, res) => {
   } catch (error) {
     console.error(`[api] Analysis provider request failed: ${error.message}`)
     return res.status(502).json({ error: error.message || 'Unable to analyze request' })
+  }
+})
+
+app.post('/api/project-invitations', requireVerifiedUser, async (req, res) => {
+  if (req.user.role !== 'client') return res.status(403).json({ error: 'Only client accounts can share project briefs' })
+  const parsed = z.object({
+    freelancerEmail: z.string().trim().email().max(254),
+    clientEmail: z.string().trim().email().max(254),
+    clientPhone: z.string().trim().max(40).optional().default(''),
+    projectTitle: z.string().trim().min(1).max(160),
+    originalRequest: z.string().max(20000),
+    requirements: z.array(z.object({
+      classification: z.enum(['Confirmed', 'Ambiguous', 'Missing', 'Suggested']),
+      text: z.string().max(1000),
+    })).max(100),
+  }).safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'A valid freelancer email and project title are required' })
+  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
+    return res.status(503).json({ error: 'Project access is saved, but email delivery is not configured yet' })
+  }
+
+  const signInUrl = `${req.get('origin') || clientOrigins.values().next().value || 'http://localhost:5173'}/`
+  try {
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD.replace(/\s/g, '') },
+    })
+    await transporter.sendMail({
+      from: `BriefReady <${process.env.GMAIL_USER}>`,
+      to: parsed.data.freelancerEmail,
+      subject: `Project brief shared: ${parsed.data.projectTitle}`,
+      text: [
+          `A client shared the project brief “${parsed.data.projectTitle}” with you in BriefReady.`,
+          '',
+          'Client request',
+          parsed.data.originalRequest,
+          '',
+          `Client email: ${parsed.data.clientEmail}`,
+          ...(parsed.data.clientPhone ? [`Client phone: ${parsed.data.clientPhone}`] : []),
+          '',
+          'Requirements',
+          ...parsed.data.requirements.map((requirement) => `• ${requirement.classification}: ${requirement.text}`),
+          '',
+          `Sign in to BriefReady with this email address to review the full brief: ${signInUrl}`,
+      ].join('\n'),
+    })
+    return res.json({ sent: true })
+  } catch {
+    console.error('[api] Gmail invitation email delivery failed')
+    return res.status(502).json({ error: 'Project access is saved, but email delivery failed' })
+  }
+})
+
+app.post('/api/project-replies', requireVerifiedUser, async (req, res) => {
+  if (req.user.role !== 'freelancer') return res.status(403).json({ error: 'Only freelancers can email clients from a shared brief' })
+  const parsed = z.object({
+    clientEmail: z.string().trim().email().max(254),
+    projectTitle: z.string().trim().min(1).max(160),
+    message: z.string().trim().min(1).max(10000),
+  }).safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'A client email and message are required' })
+  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
+    return res.status(503).json({ error: 'Email delivery is not configured' })
+  }
+  try {
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD.replace(/\s/g, '') },
+    })
+    await transporter.sendMail({
+      from: `BriefReady <${process.env.GMAIL_USER}>`,
+      to: parsed.data.clientEmail,
+      subject: `BriefReady reply: ${parsed.data.projectTitle}`,
+      text: `${parsed.data.message}\n\nSent by ${req.user.email} through BriefReady.`,
+    })
+    return res.json({ sent: true })
+  } catch {
+    console.error('[api] Gmail client reply delivery failed')
+    return res.status(502).json({ error: 'Unable to email the client right now' })
   }
 })
 

@@ -16,7 +16,9 @@ export default function ProjectsBoard({ projects, onUpdate, children }: {
   onUpdate: (project: Project) => void
   children: ReactNode // the existing list view
 }) {
-  const [layout, setLayout] = useState<'Board' | 'List'>('Board')
+  // List rows open the actual project. Start here so a click on Projects does
+  // not land users on draggable cards that look like navigation targets.
+  const [layout, setLayout] = useState<'Board' | 'List'>('List')
 
   // Memoised so the board is only reset when the projects really change
   const columns: KanbanColumn[] = useMemo(() => statuses.map(({ name, accent }) => ({

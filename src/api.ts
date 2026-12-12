@@ -1,5 +1,5 @@
 import type { AuthUser } from '@supabase/supabase-js'
-import type { Project, Requirement } from './types'
+import type { Project, ProjectMessage, Requirement } from './types'
 import { getSupabase } from './supabase'
 
 export interface ApiUser {
@@ -85,14 +85,97 @@ export async function updatePassword(password: string) {
 export async function listProjects(): Promise<{ projects: Project[] }> {
   const { data, error } = await getSupabase()
     .from('projects')
-    .select('*, requirements(*)')
+    .select('*, requirements(*), project_shares(client_email, client_phone)')
     .order('updated_at', { ascending: false })
   throwIfError(error)
   return { projects: (data || []).map(projectFromRow) }
 }
 
+export async function shareProjectWithFreelancer(projectId: string, freelancerEmail: string, clientEmail: string, clientPhone: string) {
+  const { error } = await getSupabase().from('project_shares').insert({
+    project_id: projectId,
+    freelancer_email: freelancerEmail.trim().toLowerCase(),
+    client_email: clientEmail.trim().toLowerCase(),
+    client_phone: clientPhone.trim() || null,
+  })
+  throwIfError(error)
+}
+
+export async function emailProjectInvitation(token: string, freelancerEmail: string, project: Project, clientEmail: string, clientPhone: string) {
+  const response = await fetch(`${apiBase}/project-invitations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      freelancerEmail,
+      clientEmail,
+      clientPhone,
+      projectTitle: project.title,
+      originalRequest: project.originalRequest,
+      requirements: project.requirements.map(({ classification, text }) => ({ classification, text })),
+    }),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(payload.error || 'Brief shared, but the email notification could not be sent.')
+}
+
+export async function listProjectMessages(): Promise<ProjectMessage[]> {
+  const { data, error } = await getSupabase()
+    .from('project_messages')
+    .select('id, project_id, project_title, sender_id, sender_name, sender_email, sender_role, message_type, body, created_at')
+    .order('created_at', { ascending: true })
+  throwIfError(error)
+  return (data || []).map((row) => ({
+    id: String(row.id),
+    projectId: String(row.project_id),
+    projectTitle: String(row.project_title),
+    senderId: String(row.sender_id),
+    senderName: String(row.sender_name),
+    senderEmail: String(row.sender_email),
+    senderRole: row.sender_role as ProjectMessage['senderRole'],
+    messageType: row.message_type as ProjectMessage['messageType'],
+    body: String(row.body),
+    createdAt: String(row.created_at),
+  }))
+}
+
+export async function sendProjectMessage(project: Project, sender: ApiUser, body: string, messageType: ProjectMessage['messageType'] = 'message') {
+  const { error } = await getSupabase().from('project_messages').insert({
+    project_id: project.id,
+    project_title: project.title,
+    sender_id: sender.id,
+    sender_name: sender.name,
+    sender_email: sender.email,
+    sender_role: sender.role,
+    message_type: messageType,
+    body: body.trim(),
+  })
+  throwIfError(error)
+}
+
+export async function requestProjectApproval(projectId: string, note = '') {
+  const { error } = await getSupabase().rpc('request_project_approval', { target_project_id: projectId, note })
+  throwIfError(error)
+}
+
+export async function respondToProjectApproval(projectId: string, decision: 'approved' | 'changes_requested', note = '') {
+  const { error } = await getSupabase().rpc('respond_to_project_approval', { target_project_id: projectId, decision, note })
+  throwIfError(error)
+}
+
+export async function emailClientReply(token: string, project: Project, body: string) {
+  const response = await fetch(`${apiBase}/project-replies`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ clientEmail: project.clientEmail, projectTitle: project.title, message: body.trim() }),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(payload.error || 'Unable to email the client')
+}
+
 function projectFromRow(row: Record<string, unknown>): Project {
   const rows = (row.requirements || []) as Array<Record<string, unknown>>
+  const shares = row.project_shares as Record<string, unknown> | Array<Record<string, unknown>> | null | undefined
+  const share = Array.isArray(shares) ? shares[0] : shares
   return {
     id: String(row.id),
     title: String(row.title),
@@ -105,6 +188,8 @@ function projectFromRow(row: Record<string, unknown>): Project {
     originalRequest: String(row.original_request),
     questions: Array.isArray(row.questions) ? row.questions as string[] : [],
     deliverables: Array.isArray(row.deliverables) ? row.deliverables as string[] : [],
+    clientEmail: share?.client_email ? String(share.client_email) : undefined,
+    clientPhone: share?.client_phone ? String(share.client_phone) : undefined,
     requirements: rows.map((item) => ({
       id: String(item.id),
       text: String(item.text),

@@ -10,6 +10,7 @@ export const workspaceProfile = {
 export const navItems = [
   { label: 'Overview', icon: 'LayoutDashboard' },
   { label: 'Projects', icon: 'FolderKanban' },
+  { label: 'Messages', icon: 'Send' },
   { label: 'Clarifications', icon: 'MessageCircleQuestion' },
   { label: 'Approvals', icon: 'CircleCheck' },
 ]
@@ -78,7 +79,7 @@ export const initialProjects: Project[] = [
 ]
 
 export const emptyStudioDraft: StudioDraft = {
-  projectType: '', projectName: '', organization: '', purpose: '', audience: '', description: '', pages: [], theme: '', mode: 'Light', primaryColor: '#d85d38', features: [], frontend: 'No preference', backend: 'No preference', contentOwner: '', deadline: '', budget: '', notes: '',
+  projectType: '', projectName: '', organization: '', purpose: '', audience: '', description: '', pages: [], theme: '', mode: 'Light', primaryColor: '#d85d38', features: [], frontend: 'No preference', backend: 'No preference', contentOwner: '', deadline: '', budget: '', notes: '', freelancerEmail: '', clientPhone: '',
 }
 
 export const studioTypes = ['Business website', 'Portfolio', 'E-commerce website', 'Web application', 'Dashboard', 'Blog', 'Mobile application', 'Custom project']

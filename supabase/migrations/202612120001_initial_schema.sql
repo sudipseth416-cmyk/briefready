@@ -66,10 +66,17 @@ create table if not exists public.approvals (
   approved_at timestamptz not null default now()
 );
 
+create table if not exists public.project_shares (
+  project_id text primary key references public.projects(id) on delete cascade,
+  freelancer_email text not null,
+  created_at timestamptz not null default now()
+);
+
 alter table public.profiles enable row level security;
 alter table public.projects enable row level security;
 alter table public.requirements enable row level security;
 alter table public.approvals enable row level security;
+alter table public.project_shares enable row level security;
 
 drop policy if exists "Users can read their own profile" on public.profiles;
 create policy "Users can read their own profile"
@@ -79,8 +86,33 @@ create policy "Users can read their own profile"
 drop policy if exists "Users can manage their own projects" on public.projects;
 create policy "Users can manage their own projects"
   on public.projects for all to authenticated
-  using (owner_id = (select auth.uid()))
+  using (
+    owner_id = (select auth.uid())
+    or exists (select 1 from public.project_shares s where s.project_id = id)
+  )
   with check (owner_id = (select auth.uid()));
+
+drop policy if exists "Clients can share their own projects" on public.project_shares;
+create policy "Clients can share their own projects"
+  on public.project_shares for insert to authenticated
+  with check (
+    exists (
+      select 1 from public.projects p
+      where p.id = project_id and p.owner_id = (select auth.uid())
+    )
+    and coalesce((select auth.jwt() -> 'user_metadata' ->> 'role'), 'freelancer') = 'client'
+  );
+
+drop policy if exists "Project owners can read shares" on public.project_shares;
+create policy "Project owners can read shares"
+  on public.project_shares for select to authenticated
+  using (
+    exists (select 1 from public.projects p where p.id = project_id and p.owner_id = (select auth.uid()))
+    or (
+      lower(freelancer_email) = lower((select auth.jwt() ->> 'email'))
+      and coalesce((select auth.jwt() -> 'user_metadata' ->> 'role'), 'freelancer') = 'freelancer'
+    )
+  );
 
 drop policy if exists "Users can manage requirements in their projects" on public.requirements;
 create policy "Users can manage requirements in their projects"
@@ -95,6 +127,19 @@ create policy "Users can manage requirements in their projects"
     exists (
       select 1 from public.projects p
       where p.id = project_id and p.owner_id = (select auth.uid())
+    )
+  );
+
+drop policy if exists "Freelancers can read shared project requirements" on public.requirements;
+create policy "Freelancers can read shared project requirements"
+  on public.requirements for select to authenticated
+  using (
+    exists (
+      select 1 from public.projects p
+      join public.project_shares s on s.project_id = p.id
+      where p.id = project_id
+        and lower(s.freelancer_email) = lower((select auth.jwt() ->> 'email'))
+        and coalesce((select auth.jwt() -> 'user_metadata' ->> 'role'), 'freelancer') = 'freelancer'
     )
   );
 
@@ -120,3 +165,4 @@ grant select on public.profiles to authenticated;
 grant select, insert, update, delete
   on public.projects, public.requirements, public.approvals
   to authenticated;
+grant select, insert on public.project_shares to authenticated;

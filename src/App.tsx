@@ -10,8 +10,8 @@ import type { LucideIcon } from 'lucide-react'
 import { AppWindow, Building2, Images, Newspaper, Puzzle, ShoppingBag, Smartphone } from 'lucide-react'
 import BrandMark from './components/BrandMark'
 import { emptyStudioDraft, initialProjects, navItems, starterRequest, studioFeatures, studioPages, studioTypes, workspaceProfile } from './data'
-import type { Project, Requirement, RequirementClass, StudioDraft } from './types'
-import { analyzeProject, asApiUser, createProject as createProjectApi, EmailVerificationPending, listProjects, login, register, requestPasswordReset, updatePassword, updateProject as updateProjectApi } from './api'
+import type { Project, ProjectMessage, Requirement, RequirementClass, StudioDraft } from './types'
+import { analyzeProject, asApiUser, createProject as createProjectApi, emailClientReply, emailProjectInvitation, EmailVerificationPending, listProjectMessages, listProjects, login, register, requestPasswordReset, requestProjectApproval, respondToProjectApproval, sendProjectMessage, shareProjectWithFreelancer, updatePassword, updateProject as updateProjectApi } from './api'
 import type { AnalysisData, ApiUser, AuthSession } from './api'
 import { supabase } from './supabase'
 import AetherFlowHero from './components/ui/aether-flow-hero'
@@ -24,10 +24,10 @@ import AppSearch from './components/AppSearch'
 import ProjectsBoard from './components/ProjectsBoard'
 import SettingsPage from './components/SettingsPage'
 
-type View = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client studio' | 'Settings'
+type View = 'Overview' | 'Projects' | 'Messages' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client Studio' | 'Settings'
 type Session = AuthSession
 
-const iconMap: Record<string, LucideIcon> = { LayoutDashboard, FolderKanban, MessageCircleQuestion, CircleCheck }
+const iconMap: Record<string, LucideIcon> = { LayoutDashboard, FolderKanban, MessageCircleQuestion, CircleCheck, Send }
 
 const fadeUp = {
   initial: { opacity: 0, y: 12 },
@@ -82,10 +82,13 @@ function App() {
   const [passwordRecovery, setPasswordRecovery] = useState(false)
   const [view, setView] = useState<View>('Overview')
   const [projects, setProjects] = useState<Project[]>([])
+  const [isProjectsLoading, setIsProjectsLoading] = useState(false)
   const [studio, setStudio] = useState<StudioDraft>(emptyStudioDraft)
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
   const [toast, setToast] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
+  const [sentConfirmation, setSentConfirmation] = useState<{ freelancerEmail: string; emailSent: boolean } | null>(null)
+  const [messages, setMessages] = useState<ProjectMessage[]>([])
 
   useEffect(() => {
     if (!supabase) { setAuthReady(true); return }
@@ -108,10 +111,14 @@ function App() {
   useEffect(() => {
     let active = true
     setSelectedProjectId(null)
-    if (!session) { setProjects([]); return () => { active = false } }
-    if (!session.token) { setProjects(initialProjects); return () => { active = false } }
+    if (!session) { setProjects([]); setIsProjectsLoading(false); return () => { active = false } }
+    if (!session.token) { setProjects(initialProjects); setIsProjectsLoading(false); return () => { active = false } }
     setProjects([])
-    listProjects().then(({ projects: remoteProjects }) => { if (active) setProjects(remoteProjects) }).catch((error: Error) => { if (active) setToast(error.message) })
+    setIsProjectsLoading(true)
+    listProjects()
+      .then(({ projects: remoteProjects }) => { if (active) setProjects(remoteProjects) })
+      .catch((error: Error) => { if (active) setToast(error.message) })
+      .finally(() => { if (active) setIsProjectsLoading(false) })
     return () => { active = false }
   }, [session?.user.id, session?.token])
   useEffect(() => {
@@ -119,6 +126,21 @@ function App() {
     const timer = window.setTimeout(() => setToast(''), 2600)
     return () => window.clearTimeout(timer)
   }, [toast])
+  useEffect(() => {
+    if (!session?.token || (view !== 'Messages' && !selectedProjectId)) return
+    listProjectMessages().then(setMessages).catch((error: Error) => setToast(error.message))
+  }, [session?.token, view, selectedProjectId])
+  useEffect(() => {
+    const client = supabase
+    if (!session?.token || !client) return
+    let active = true
+    const channel = client.channel(`project-messages-${session.user.id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'project_messages' }, () => {
+        listProjectMessages().then((nextMessages) => { if (active) setMessages(nextMessages) }).catch((error: Error) => { if (active) setToast(error.message) })
+      })
+      .subscribe()
+    return () => { active = false; void client.removeChannel(channel) }
+  }, [session?.token, session?.user.id])
   useEffect(() => {
     document.documentElement.classList.toggle('dark', Boolean(session))
 }, [session])
@@ -152,34 +174,75 @@ function App() {
     setProjects((current) => [savedCopy, ...current])
     setToast('Project duplicated')
   }
-  const finishStudio = async (project: Project) => {
+  const finishStudio = async (project: Project, freelancerEmail: string) => {
     try {
       const savedProject = session.token ? (await createProjectApi(project, session.user.id)).project : project
-      setProjects((current) => [savedProject, ...current])
-      setView('Projects')
-      setSelectedProjectId(savedProject.id)
-      setToast('Studio project created')
+      if (session.token && freelancerEmail.trim()) {
+        await shareProjectWithFreelancer(savedProject.id, freelancerEmail, session.user.email, studio.clientPhone)
+      }
+      setProjects((current) => current.filter((item) => item.id !== savedProject.id))
+      setStudio(emptyStudioDraft)
+      setView('Overview')
+      let emailSent = false
+      if (session.token && freelancerEmail.trim()) {
+        try {
+          await emailProjectInvitation(session.token, freelancerEmail, savedProject, session.user.email, studio.clientPhone)
+          emailSent = true
+        } catch { /* Account access is saved even if the email notification fails. */ }
+      }
+      setSentConfirmation({ freelancerEmail: freelancerEmail.trim(), emailSent })
     } catch (error) { setToast(error instanceof Error ? error.message : 'Unable to save Studio project') }
+  }
+
+  const refreshMessages = async () => setMessages(await listProjectMessages())
+  const handleSendMessage = async (project: Project, body: string) => {
+    await sendProjectMessage(project, session.user, body)
+    await refreshMessages()
+    setToast('Message sent in BriefReady')
+  }
+  const handleRequestApproval = async (project: Project) => {
+    try {
+      await requestProjectApproval(project.id)
+      setProjects((current) => current.map((item) => item.id === project.id ? { ...item, status: 'Ready for review', updatedAt: 'Just now' } : item))
+      await refreshMessages()
+      setToast('Approval request sent to the client')
+    } catch (error) { setToast(error instanceof Error ? error.message : 'Unable to request approval') }
+  }
+  const handleApprovalDecision = async (projectId: string, decision: 'approved' | 'changes_requested', note: string) => {
+    await respondToProjectApproval(projectId, decision, note)
+    await refreshMessages()
+    setToast(decision === 'approved' ? 'Brief approved' : 'Changes requested; the freelancer has been notified')
+  }
+  const handleAnalyzeSharedProject = async (project: Project) => {
+    try {
+      const result = await analyzeProject(session.token, project.originalRequest)
+      const analyzed = { ...projectFromAnalysis(project.originalRequest, project.title, project.client, result.data), id: project.id, clientEmail: project.clientEmail, clientPhone: project.clientPhone }
+      await updateProjectApi(analyzed)
+      setProjects((current) => current.map((item) => item.id === project.id ? analyzed : item))
+      setToast('Client request analyzed and brief updated')
+    } catch (error) { setToast(error instanceof Error ? error.message : 'Unable to analyze this request') }
   }
 
   return (
     <div className="app-shell">
-      <Sidebar profile={session.user} view={view} setView={(next) => { setView(next); setSelectedProjectId(null); setMobileNav(false) }} open={mobileNav} onLogout={() => { void supabase?.auth.signOut(); setSession(null); setProjects([]) }} />
+      <Sidebar profile={session.user} view={view} setView={(next) => { setView(next); setSelectedProjectId(null); setMobileNav(false) }} open={mobileNav} onLogout={() => { void supabase?.auth.signOut(); setSession(null); setProjects([]); setMessages([]) }} />
       <main className="main-shell">
-        <Topbar workspaceTitle={session.user.role === 'client' ? 'Client home' : 'Freelancer home'} onMenu={() => setMobileNav((open) => !open)} onCreate={() => { setView('New brief'); setSelectedProjectId(null) }} search={<AppSearch projects={projects} onOpen={openProject} onView={(next) => { setView(next); setSelectedProjectId(null) }} />} />
+        <Topbar workspaceTitle={session.user.role === 'client' ? 'Client home' : 'Freelancer home'} onMenu={() => setMobileNav((open) => !open)} onCreate={() => { setView(session.user.role === 'client' ? 'Client Studio' : 'New brief'); setSelectedProjectId(null) }} search={<AppSearch projects={session.user.role === 'client' ? [] : projects} onOpen={openProject} onView={(next) => { setView(next); setSelectedProjectId(null) }} role={session.user.role} />} />
         <AnimatePresence mode="wait">
           <motion.div key={`${view}-${selectedProjectId ?? 'none'}`} className="page-wrap" {...fadeUp}>
-            {view === 'Overview' && <Overview firstName={session.user.name.trim().split(/\s+/)[0] || session.user.email.split('@')[0]} projects={projects} onOpen={openProject} onCreate={() => setView('New brief')} onStudio={() => setView('Client studio')} />}
-            {view === 'Projects' && (selectedProject ? <ProjectDetail project={selectedProject} actorName={session.user.name} onBack={() => setSelectedProjectId(null)} onUpdate={updateProject} onDuplicate={() => duplicateProject(selectedProject)} onToast={setToast} /> : <ProjectsBoard projects={projects} onUpdate={updateProject}><ProjectsView projects={projects} onOpen={openProject} onCreate={() => setView('New brief')} /></ProjectsBoard>)}
-            {view === 'Clarifications' && <QueueView kind="clarification" projects={projects} onOpen={openProject} />}
-            {view === 'Approvals' && <QueueView kind="approval" projects={projects} onOpen={openProject} />}
-            {view === 'New brief' && <NewBrief onCancel={() => setView('Overview')} onAnalyze={createBrief} />}
-            {view === 'Client studio' && <ClientStudio value={studio} onChange={setStudio} onDone={finishStudio} />}
+            {view === 'Overview' && <Overview firstName={session.user.name.trim().split(/\s+/)[0] || session.user.email.split('@')[0]} projects={session.user.role === 'client' ? [] : projects} onOpen={openProject} onCreate={() => setView(session.user.role === 'client' ? 'Client Studio' : 'New brief')} onStudio={() => setView('Client Studio')} role={session.user.role} />}
+            {view === 'Projects' && session.user.role === 'freelancer' && (isProjectsLoading ? <div className="content-column projects-loading"><UiverseLoader compact /><span>Loading your projects…</span></div> : selectedProject ? <ProjectDetail project={selectedProject} actor={session.user} messages={messages.filter((message) => message.projectId === selectedProject.id)} onSendMessage={handleSendMessage} onEmailClient={async (project, body) => { await handleSendMessage(project, body); await emailClientReply(session.token, project, body); setToast('Email sent and copied to the client’s BriefReady account') }} onAnalyze={handleAnalyzeSharedProject} onRequestApproval={handleRequestApproval} onBack={() => setSelectedProjectId(null)} onUpdate={updateProject} onDuplicate={() => duplicateProject(selectedProject)} onToast={setToast} /> : <ProjectsBoard projects={projects} onUpdate={updateProject}><ProjectsView projects={projects} onOpen={openProject} onCreate={() => setView('New brief')} role={session.user.role} /></ProjectsBoard>)}
+            {view === 'Messages' && <MessagesView role={session.user.role} messages={messages} projects={projects} actor={session.user} onSend={handleSendMessage} onDecideApproval={handleApprovalDecision} onToast={setToast} />}
+            {view === 'Clarifications' && session.user.role === 'freelancer' && <QueueView kind="clarification" projects={projects} onOpen={openProject} />}
+            {view === 'Approvals' && session.user.role === 'freelancer' && <QueueView kind="approval" projects={projects} onOpen={openProject} />}
+            {view === 'New brief' && session.user.role === 'freelancer' && <NewBrief onCancel={() => setView('Overview')} onAnalyze={createBrief} />}
+            {view === 'Client Studio' && session.user.role === 'client' && <ClientStudio value={studio} clientEmail={session.user.email} onChange={setStudio} onDone={finishStudio} />}
             {view === 'Settings' && <SettingsPage user={session.user} isDemo={!session.token} onToast={setToast} onSaved={(name) => setSession((current) => current && { ...current, user: { ...current.user, name } })} />}
           </motion.div>
         </AnimatePresence>
       </main>
       <AnimatePresence>{toast && <motion.div className="toast" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 18 }}><CheckCircle2 size={17} /> {toast}</motion.div>}</AnimatePresence>
+      <AnimatePresence>{sentConfirmation && <motion.div className="send-success-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><motion.section className="send-success-modal" role="dialog" aria-modal="true" aria-labelledby="send-success-title" initial={{ opacity: 0, y: 18, scale: .97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12 }}><span className="send-success-icon"><CheckCircle2 size={28} /></span><p className="section-kicker">Request delivered</p><h2 id="send-success-title">Sent to the freelancer successfully</h2><p>Your request is now in <strong>{sentConfirmation.freelancerEmail}</strong>’s BriefReady account.{sentConfirmation.emailSent ? ' We also sent an email notification.' : ' The account handoff succeeded; the email notification could not be sent.'}</p><div className="send-success-actions"><button className="quiet-button" onClick={() => setSentConfirmation(null)}>Done</button><button className="primary-button" onClick={() => { setSentConfirmation(null); setStudio(emptyStudioDraft); setView('Client Studio') }}><Plus size={16} /> Send another request</button></div></motion.section></motion.div>}</AnimatePresence>
     </div>
   )
 }
@@ -261,21 +324,20 @@ function AuthScreen({ onAuthenticated, onDemo }: { onAuthenticated: (session: Se
 }
 
 function Sidebar({ profile, view, setView, open, onLogout }: { profile: ApiUser; view: View; setView: (view: View) => void; open: boolean; onLogout: () => void }) {
-  const viewNames = ['Overview', 'Projects', 'Clarifications', 'Approvals', 'New brief', 'Client studio', 'Settings']
+  const viewNames = profile.role === 'client' ? ['Overview', 'Messages', 'Client Studio', 'Settings'] : ['Overview', 'Projects', 'Messages', 'Clarifications', 'Approvals', 'New brief', 'Settings']
   const groups: GlassNavGroup[] = [
     {
       label: 'Workspace',
-      items: navItems.map((item) => {
+      items: navItems.filter((item) => profile.role === 'freelancer' || item.label === 'Overview' || item.label === 'Messages').map((item) => {
         const Icon = iconMap[item.icon]
         return { id: item.label, label: item.label, href: '#', icon: <Icon />, badge: item.label === 'Clarifications' ? '3 open' : undefined }
       }),
     },
     {
       label: 'Create',
-      items: [
-        { id: 'New brief', label: 'New brief', href: '#', icon: <FilePlus2 /> },
-        { id: 'Client studio', label: 'Client studio', href: '#', icon: <WandSparkles /> },
-      ],
+      items: profile.role === 'client'
+        ? [{ id: 'Client Studio', label: 'Client Studio', href: '#', icon: <WandSparkles /> }]
+        : [{ id: 'New brief', label: 'Analyze a brief', href: '#', icon: <FilePlus2 /> }],
     },
     {
       label: 'Account',
@@ -311,7 +373,7 @@ function Topbar({ workspaceTitle, onMenu, onCreate, search }: { workspaceTitle: 
   return <header className="topbar"><button className="mobile-menu" onClick={onMenu}><Menu size={20} /></button><div className="crumb"><span>Workspace</span><ChevronRight size={14} /><strong>{workspaceTitle}</strong></div><div className="topbar-actions">{search}<button className="icon-button"><Bell size={18} /><i /></button><button className="primary-button top-create" onClick={onCreate}><Plus size={17} /> New brief</button></div></header>
 }
 
-function Overview({ firstName, projects, onOpen, onCreate, onStudio }: { firstName: string; projects: Project[]; onOpen: (project: Project) => void; onCreate: () => void; onStudio: () => void }) {
+function Overview({ firstName, projects, onOpen, onCreate, onStudio, role }: { firstName: string; projects: Project[]; onOpen: (project: Project) => void; onCreate: () => void; onStudio: () => void; role: ApiUser['role'] }) {
   return (
     <div className="content-column bento-column">
       <BriefBento
@@ -320,6 +382,7 @@ function Overview({ firstName, projects, onOpen, onCreate, onStudio }: { firstNa
         onOpen={onOpen}
         onCreate={onCreate}
         onStudio={onStudio}
+        role={role}
       />
     </div>
   )
@@ -331,7 +394,7 @@ function ProjectRow({ project, onClick }: { project: Project; onClick: () => voi
 
 function StatusBadge({ status }: { status: Project['status'] }) { const cls = status.toLowerCase().replace(/ /g, '-'); return <span className={`status-badge status-${cls}`}><span />{status}</span> }
 
-function ProjectsView({ projects, onOpen, onCreate }: { projects: Project[]; onOpen: (project: Project) => void; onCreate: () => void }) {
+function ProjectsView({ projects, onOpen, onCreate, role }: { projects: Project[]; onOpen: (project: Project) => void; onCreate: () => void; role: ApiUser['role'] }) {
   const [search, setSearch] = useState('')
   const filtered = projects.filter((project) => `${project.title} ${project.client} ${project.type}`.toLowerCase().includes(search.toLowerCase()))
   return <div className="content-column"><section className="page-heading"><div><div className="section-kicker">Workspace / Projects</div><h1>All projects</h1><p className="lede">A living record of the work, from first thought to final approval.</p></div><button className="primary-button" onClick={onCreate}><Plus size={17} /> New brief</button></section><div className="toolbar"><div className="search-field"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search projects" /></div><button className="filter-button">All statuses <ChevronDown size={15} /></button><button className="filter-button">Recently updated <ChevronDown size={15} /></button></div><section className="panel projects-table"><div className="table-header"><span>Project</span><span>Status</span><span>Last updated</span><span /></div>{filtered.map((project) => <ProjectRow key={project.id} project={project} onClick={() => onOpen(project)} />)}{filtered.length === 0 && <EmptyState text="No projects match that search." />}</section></div>
@@ -354,15 +417,19 @@ function NewBrief({ onCancel, onAnalyze }: { onCancel: () => void; onAnalyze: (r
 
 function Field({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string; onChange: (value: string) => void }) { return <label className="field-label">{label}<input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></label> }
 
-function ProjectDetail({ project, actorName, onBack, onUpdate, onDuplicate, onToast }: { project: Project; actorName: string; onBack: () => void; onUpdate: (project: Project) => void; onDuplicate: () => void; onToast: (message: string) => void }) {
+function ProjectDetail({ project, actor, messages, onSendMessage, onEmailClient, onAnalyze, onRequestApproval, onBack, onUpdate, onDuplicate, onToast }: { project: Project; actor: ApiUser; messages: ProjectMessage[]; onSendMessage: (project: Project, body: string) => Promise<void>; onEmailClient: (project: Project, body: string) => Promise<void>; onAnalyze: (project: Project) => Promise<void>; onRequestApproval: (project: Project) => Promise<void>; onBack: () => void; onUpdate: (project: Project) => void; onDuplicate: () => void; onToast: (message: string) => void }) {
+  const actorName = actor.name
+  const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [isRequestingApproval, setIsRequestingApproval] = useState(false)
   const [tab, setTab] = useState<'Brief' | 'Original request' | 'History'>('Brief')
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [addingRequirement, setAddingRequirement] = useState(false)
+  const [newRequirementText, setNewRequirementText] = useState('')
   const [deliverables, setDeliverables] = useState<boolean[]>(project.deliverables.map(() => false))
   const confirmed = project.requirements.filter((requirement) => requirement.classification === 'Confirmed').length
   const updateRequirement = (id: string, changes: Partial<Requirement>) => onUpdate({ ...project, updatedAt: 'Just now', requirements: project.requirements.map((requirement) => requirement.id === id ? { ...requirement, ...changes } : requirement) })
-  const approve = () => { onUpdate({ ...project, status: 'Approved', completion: 100, updatedAt: 'Just now' }); onToast('Approval recorded') }
   const copyBrief = async () => { const text = `${project.title}\n\nOriginal request\n${project.originalRequest}\n\nRequirements\n${project.requirements.map((item) => `- [${item.classification}] ${item.text}`).join('\n')}`; await navigator.clipboard?.writeText(text); onToast('Brief copied to clipboard') }
-  return <div className="content-column"><button className="back-link" onClick={onBack}><ArrowLeft size={16} /> All projects</button><section className="detail-heading"><div className="detail-title"><span className="detail-swatch" style={{ background: project.color }}><FileCheck2 size={24} /></span><div><div className="section-kicker">{project.type} <span className="slash">/</span> {project.client}</div><h1>{project.title}</h1><div className="detail-meta"><StatusBadge status={project.status} /><span>Last edited {project.updatedAt}</span><span className="save-state"><Check size={13} /> Saved to your workspace</span></div></div></div><div className="detail-actions"><button className="icon-button bordered" onClick={onDuplicate} title="Duplicate"><Copy size={17} /></button><button className="outline-button" onClick={copyBrief}><Copy size={15} /> Copy brief</button>{project.status !== 'Approved' && <button className="primary-button" onClick={approve}><Check size={16} /> Mark approved</button>}</div></section><div className="detail-tabs">{(['Brief', 'Original request', 'History'] as const).map((item) => <button className={tab === item ? 'active' : ''} key={item} onClick={() => setTab(item)}>{item}{item === 'History' && <span className="tab-count">2</span>}</button>)}<span className="tab-spacer" /><button className="text-button"><MoreHorizontal size={17} /> More</button></div>{tab === 'Original request' && <section className="panel original-panel"><div className="panel-heading"><div><div className="section-kicker">Source of truth</div><h3>Original client request</h3></div><span className="pill pill-muted">Preserved verbatim</span></div><blockquote>“{project.originalRequest}”</blockquote><p className="original-note"><CircleHelp size={15} /> This stays separate from any generated or edited content.</p></section>}{tab === 'History' && <HistoryPanel project={project} actorName={actorName} />}{tab === 'Brief' && <div className="detail-grid"><main><section className="panel requirements-panel"><div className="panel-heading"><div><div className="section-kicker">Analysis / {confirmed} confirmed</div><h3>Requirements</h3></div><button className="outline-button small-button" onClick={() => onToast('New requirement row ready')}><Plus size={15} /> Add</button></div><div className="classification-legend"><span><i className="legend-confirmed" /> Confirmed</span><span><i className="legend-ambiguous" /> Needs clarity</span><span><i className="legend-missing" /> Missing</span><span><i className="legend-suggested" /> Suggested</span></div><div className="requirement-list">{project.requirements.map((requirement) => <RequirementRow key={requirement.id} item={requirement} editing={editingId === requirement.id} onEdit={() => setEditingId(requirement.id)} onSave={(text) => { updateRequirement(requirement.id, { text }); setEditingId(null) }} onDelete={() => onUpdate({ ...project, requirements: project.requirements.filter((item) => item.id !== requirement.id) })} onClassify={(classification) => updateRequirement(requirement.id, { classification })} />)}</div></section><section className="panel original-mini"><div className="section-kicker">Original request</div><p>“{project.originalRequest}”</p><button className="text-button" onClick={() => setTab('Original request')}>View full request <ArrowUpRight size={14} /></button></section></main><aside><section className="panel clarity-panel"><div className="panel-heading"><div><div className="section-kicker">Needs your attention</div><h3>Clarification questions</h3></div><span className="question-count">{project.questions.length}</span></div><div className="question-list">{project.questions.map((question, index) => <div className="question-item" key={question}><span>{String(index + 1).padStart(2, '0')}</span><p>{question}</p><button onClick={() => onToast('Question marked for client review')}><Send size={14} /></button></div>)}</div><ClientMessageBuilder project={project} senderName={actorName} onToast={onToast} /></section><section className="panel checklist-panel"><div className="panel-heading"><div><div className="section-kicker">Next up</div><h3>Deliverables</h3></div><ClipboardCheck size={19} /></div><div className="checklist">{project.deliverables.map((item, index) => <button key={item} className={deliverables[index] ? 'checked' : ''} onClick={() => setDeliverables((current) => current.map((done, doneIndex) => doneIndex === index ? !done : done))}><span>{deliverables[index] && <Check size={12} />}</span><em>{item}</em></button>)}</div></section></aside></div>}</div>
+  return <div className="content-column"><button className="back-link" onClick={onBack}><ArrowLeft size={16} /> All projects</button><section className="detail-heading"><div className="detail-title"><span className="detail-swatch" style={{ background: project.color }}><FileCheck2 size={24} /></span><div><div className="section-kicker">{project.type} <span className="slash">/</span> {project.client}</div><h1>{project.title}</h1><div className="detail-meta"><StatusBadge status={project.status} /><span>Last edited {project.updatedAt}</span><span className="save-state"><Check size={13} /> Saved to your workspace</span></div></div></div><div className="detail-actions"><button className="icon-button bordered" onClick={onDuplicate} title="Duplicate"><Copy size={17} /></button><button className="outline-button" onClick={copyBrief}><Copy size={15} /> Copy brief</button><button className="outline-button" disabled={isAnalyzing} onClick={async () => { setIsAnalyzing(true); try { await onAnalyze(project) } finally { setIsAnalyzing(false) } }}>{isAnalyzing ? <><UiverseLoader compact /> Analyzing…</> : <><Sparkles size={15} /> Analyze client request</>}</button>{project.status !== 'Approved' && (project.status === 'Ready for review' ? <span className="pill pill-muted">Awaiting client approval</span> : <button className="primary-button" disabled={isRequestingApproval} onClick={async () => { setIsRequestingApproval(true); try { await onRequestApproval(project) } finally { setIsRequestingApproval(false) } }}>{isRequestingApproval ? <><UiverseLoader compact /> Sending…</> : <><Send size={16} /> Request client approval</>}</button>)}</div></section><div className="detail-tabs">{(['Brief', 'Original request', 'History'] as const).map((item) => <button className={tab === item ? 'active' : ''} key={item} onClick={() => setTab(item)}>{item}{item === 'History' && <span className="tab-count">2</span>}</button>)}<span className="tab-spacer" /><button className="text-button"><MoreHorizontal size={17} /> More</button></div>{tab === 'Original request' && <section className="panel original-panel"><div className="panel-heading"><div><div className="section-kicker">Source of truth</div><h3>Original client request</h3></div><span className="pill pill-muted">Preserved verbatim</span></div><blockquote>“{project.originalRequest}”</blockquote><p className="original-note"><CircleHelp size={15} /> This stays separate from any generated or edited content.</p></section>}{tab === 'History' && <HistoryPanel project={project} actorName={actorName} />}{tab === 'Brief' && <div className="detail-grid"><main><section className="panel requirements-panel"><div className="panel-heading"><div><div className="section-kicker">Analysis / {confirmed} confirmed</div><h3>Requirements</h3></div><button className="outline-button small-button" onClick={() => setAddingRequirement(true)}><Plus size={15} /> Add</button></div>{addingRequirement && <form className="add-requirement-form" onSubmit={(event) => { event.preventDefault(); const text = newRequirementText.trim(); if (!text) return; const requirement: Requirement = { id: makeId('req'), text, classification: 'Suggested', detail: `Added by ${actorName}; confirm this suggestion with the client.`, approved: false }; onUpdate({ ...project, updatedAt: 'Just now', requirements: [...project.requirements, requirement] }); setNewRequirementText(''); setAddingRequirement(false) }}><input autoFocus value={newRequirementText} onChange={(event) => setNewRequirementText(event.target.value)} placeholder="Add a requirement or recommendation…" maxLength={1000} /><button className="primary-button small-button" disabled={!newRequirementText.trim()}><Plus size={14} /> Add requirement</button><button type="button" className="quiet-button" onClick={() => { setNewRequirementText(''); setAddingRequirement(false) }}>Cancel</button></form>}<div className="classification-legend"><span><i className="legend-confirmed" /> Confirmed</span><span><i className="legend-ambiguous" /> Needs clarity</span><span><i className="legend-missing" /> Missing</span><span><i className="legend-suggested" /> Suggested</span></div><div className="requirement-list">{project.requirements.map((requirement) => <RequirementRow key={requirement.id} item={requirement} editing={editingId === requirement.id} onEdit={() => setEditingId(requirement.id)} onSave={(text) => { updateRequirement(requirement.id, { text }); setEditingId(null) }} onDelete={() => onUpdate({ ...project, requirements: project.requirements.filter((item) => item.id !== requirement.id) })} onClassify={(classification) => updateRequirement(requirement.id, { classification })} />)}</div></section><section className="panel original-mini"><div className="section-kicker">Original request</div><p>“{project.originalRequest}”</p><button className="text-button" onClick={() => setTab('Original request')}>View full request <ArrowUpRight size={14} /></button></section></main><aside><section className="panel clarity-panel"><div className="panel-heading"><div><div className="section-kicker">Needs your attention</div><h3>Clarification questions</h3></div><span className="question-count">{project.questions.length}</span></div><div className="question-list">{project.questions.map((question, index) => <div className="question-item" key={question}><span>{String(index + 1).padStart(2, '0')}</span><p>{question}</p><button onClick={() => void onSendMessage(project, question).catch((error) => onToast(error instanceof Error ? error.message : 'Unable to send clarification'))}><Send size={14} /></button></div>)}</div><ClientMessageBuilder project={project} senderName={actorName} onToast={onToast} onEmail={onEmailClient} onSendInApp={onSendMessage} /></section><section className="panel checklist-panel"><div className="panel-heading"><div><div className="section-kicker">Next up</div><h3>Deliverables</h3></div><ClipboardCheck size={19} /></div><div className="checklist">{project.deliverables.map((item, index) => <button key={item} className={deliverables[index] ? 'checked' : ''} onClick={() => setDeliverables((current) => current.map((done, doneIndex) => doneIndex === index ? !done : done))}><span>{deliverables[index] && <Check size={12} />}</span><em>{item}</em></button>)}</div></section></aside></div>}</div>
 }
 
 type MessageChannel = 'email' | 'whatsapp'
@@ -403,10 +470,11 @@ function buildClientMessage(project: Project, senderName: string, channel: Messa
   ].filter(Boolean).join('\n')
 }
 
-function ClientMessageBuilder({ project, senderName, onToast }: { project: Project; senderName: string; onToast: (message: string) => void }) {
+function ClientMessageBuilder({ project, senderName, onToast, onEmail, onSendInApp }: { project: Project; senderName: string; onToast: (message: string) => void; onEmail: (project: Project, body: string) => Promise<void>; onSendInApp: (project: Project, body: string) => Promise<void> }) {
   const [channel, setChannel] = useState<MessageChannel>('email')
   const generatedMessage = buildClientMessage(project, senderName, channel)
   const [message, setMessage] = useState(generatedMessage)
+  const [sending, setSending] = useState(false)
 
   useEffect(() => setMessage(generatedMessage), [generatedMessage])
 
@@ -419,11 +487,58 @@ function ClientMessageBuilder({ project, senderName, onToast }: { project: Proje
     }
   }
 
+  const send = async (sendAction: (project: Project, body: string) => Promise<void>) => {
+    setSending(true)
+    try { await sendAction(project, message) } catch (error) { onToast(error instanceof Error ? error.message : 'Unable to send this message') }
+    finally { setSending(false) }
+  }
+  const phoneDigits = project.clientPhone?.replace(/\D/g, '') || ''
+
   return <div className="client-message-builder">
+    <div className="client-contact-details"><strong>Client contact</strong>{project.clientEmail && <a href={`mailto:${project.clientEmail}`}>{project.clientEmail}</a>}{project.clientPhone && <a href={`tel:${project.clientPhone}`}>{project.clientPhone}</a>}</div>
     <div className="message-builder-heading"><div><strong>Draft a message for the client</strong><span>Review or edit it before sending.</span></div><div className="message-channel-switch" aria-label="Message format"><button type="button" className={channel === 'email' ? 'active' : ''} aria-pressed={channel === 'email'} onClick={() => setChannel('email')}>Email</button><button type="button" className={channel === 'whatsapp' ? 'active' : ''} aria-pressed={channel === 'whatsapp'} onClick={() => setChannel('whatsapp')}>WhatsApp</button></div></div>
     <textarea className="client-message-textarea" aria-label={`${channel} message to client`} value={message} onChange={(event) => setMessage(event.target.value)} rows={channel === 'email' ? 14 : 12} />
-    <div className="message-builder-footer"><span>Generated from missing, unclear, and unconfirmed items</span><button type="button" className="outline-button small-button" onClick={copyMessage}><Copy size={14} /> Copy message</button></div>
+    <div className="message-builder-footer"><span>Drafted from missing, unclear, and unconfirmed items</span><button type="button" className="outline-button small-button" onClick={copyMessage}><Copy size={14} /> Copy message</button></div>
+    <div className="client-contact-actions"><button type="button" className="primary-button small-button" disabled={sending || !project.clientEmail} onClick={() => void send(onEmail)}><Send size={14} /> {sending ? 'Sending…' : 'Email client'}</button><button type="button" className="outline-button small-button" disabled={sending} onClick={() => void send(onSendInApp)}><MessageCircleQuestion size={14} /> Send in BriefReady</button>{project.clientPhone && <><a className="outline-button small-button" href={`tel:${project.clientPhone}`}><Smartphone size={14} /> Call</a><a className="outline-button small-button" href={`sms:${project.clientPhone}?body=${encodeURIComponent(message)}`}><Send size={14} /> Text</a>{channel === 'whatsapp' && <a className="outline-button small-button" target="_blank" rel="noreferrer" href={`https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`}>WhatsApp</a>}</>}</div>
   </div>
+}
+
+function MessagesView({ role, messages, projects, actor, onSend, onDecideApproval, onToast }: { role: ApiUser['role']; messages: ProjectMessage[]; projects: Project[]; actor: ApiUser; onSend: (project: Project, body: string) => Promise<void>; onDecideApproval: (projectId: string, decision: 'approved' | 'changes_requested', note: string) => Promise<void>; onToast: (message: string) => void }) {
+  const threads = Array.from(messages.reduce((grouped, message) => {
+    const thread = grouped.get(message.projectId) || []
+    thread.push(message)
+    grouped.set(message.projectId, thread)
+    return grouped
+  }, new Map<string, ProjectMessage[]>()).entries()).map(([id, items]) => ({ id, items, latest: items[items.length - 1] }))
+    .sort((a, b) => b.latest.createdAt.localeCompare(a.latest.createdAt))
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [decisionNote, setDecisionNote] = useState('')
+  const [isDeciding, setIsDeciding] = useState(false)
+  useEffect(() => { if (!activeId && threads.length) setActiveId(threads[0].id) }, [activeId, threads.length])
+  useEffect(() => { setDraft(''); setDecisionNote('') }, [activeId])
+  const active = threads.find((thread) => thread.id === activeId)
+  const linkedProject = projects.find((project) => project.id === activeId)
+  const activeProject: Project | null = active ? linkedProject || {
+    id: active.id, title: active.latest.projectTitle, client: '', type: 'Client request', status: 'Awaiting clarification',
+    updatedAt: active.latest.createdAt, completion: 0, color: '#cbd9e8', originalRequest: '', requirements: [], questions: [], deliverables: [],
+  } : null
+  const lastApprovalEvent = active?.items.slice().reverse().find((message) => message.messageType === 'approval_request' || message.messageType === 'approval_response')
+  const approvalPending = role === 'client' && lastApprovalEvent?.messageType === 'approval_request'
+  const decide = async (decision: 'approved' | 'changes_requested') => {
+    if (!active) return
+    setIsDeciding(true)
+    try { await onDecideApproval(active.id, decision, decisionNote); setDecisionNote('') }
+    catch (error) { onToast(error instanceof Error ? error.message : 'Unable to record your decision') }
+    finally { setIsDeciding(false) }
+  }
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!activeProject || !draft.trim()) return
+    await onSend(activeProject, draft.trim())
+    setDraft('')
+  }
+  return <div className="content-column"><section className="page-heading"><div><div className="section-kicker">Workspace / Messages</div><h1>{role === 'client' ? 'Freelancer replies' : 'Project conversations'}</h1><p className="lede">Keep project questions and decisions together in BriefReady.</p></div></section><div className="messages-layout"><section className="panel message-thread-list">{threads.map((thread) => <button key={thread.id} className={`message-thread-item ${thread.id === activeId ? 'active' : ''}`} onClick={() => setActiveId(thread.id)}><strong>{thread.latest.projectTitle}</strong><span>{thread.latest.senderName}</span><p>{thread.latest.body}</p></button>)}{threads.length === 0 && <EmptyState text="No project messages yet. Replies from your freelancer will appear here." />}</section><section className="panel message-conversation">{active && activeProject ? <><header><div><div className="section-kicker">Project conversation</div><h2>{active.latest.projectTitle}</h2></div></header><div className="conversation-history">{active.items.map((message) => <article key={message.id} className={`conversation-bubble ${message.senderId === actor.id ? 'mine' : ''}`}><div><strong>{message.senderName}</strong><span>{new Date(message.createdAt).toLocaleString()}</span></div><p>{message.body}</p></article>)}</div>{approvalPending && <section className="approval-decision"><strong>Review this brief</strong><p>The freelancer is waiting for your approval. Approve it or request changes.</p><textarea value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} placeholder="Optional note for the freelancer" rows={2} /><div><button type="button" className="outline-button small-button" disabled={isDeciding} onClick={() => void decide('changes_requested')}>Request changes</button><button type="button" className="primary-button small-button" disabled={isDeciding} onClick={() => void decide('approved')}><Check size={14} /> Approve brief</button></div></section>}<form className="conversation-compose" onSubmit={submit}><textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write a reply…" rows={3} /><button className="primary-button" disabled={!draft.trim()}><Send size={15} /> Send reply</button></form></> : <EmptyState text="Choose a conversation to read and reply." />}</section></div></div>
 }
 
 function RequirementRow({ item, editing, onEdit, onSave, onDelete, onClassify }: { item: Requirement; editing: boolean; onEdit: () => void; onSave: (text: string) => void; onDelete: () => void; onClassify: (classification: RequirementClass) => void }) {
@@ -434,18 +549,55 @@ function RequirementRow({ item, editing, onEdit, onSave, onDelete, onClassify }:
 
 function HistoryPanel({ project, actorName }: { project: Project; actorName: string }) { return <section className="panel history-panel"><div className="panel-heading"><div><div className="section-kicker">A record of change</div><h3>Version history</h3></div><span className="pill pill-muted">2 versions</span></div><div className="history-item current"><span className="history-dot" /><div><strong>Version 2 · Current draft</strong><p>Requirements organized and clarification questions refined.</p><small>Today, 10:42 AM · {actorName}</small></div><span className="pill pill-coral">Current</span></div><div className="history-item"><span className="history-dot" /><div><strong>Version 1 · Generated analysis</strong><p>Initial structured analysis from the original request.</p><small>Today, 10:39 AM · BriefReady demo mode</small></div><button className="text-button">Restore</button></div></section> }
 
-function ClientStudio({ value, onChange, onDone }: { value: StudioDraft; onChange: (value: StudioDraft) => void; onDone: (project: Project) => void | Promise<void> }) {
+function ClientStudio({ value, clientEmail, onChange, onDone }: { value: StudioDraft; clientEmail: string; onChange: (value: StudioDraft) => void; onDone: (project: Project, freelancerEmail: string) => void | Promise<void> }) {
   const [step, setStep] = useState(0)
-  const [isGenerating, setIsGenerating] = useState(false)
+  const [isSending, setIsSending] = useState(false)
   const steps = ['Project type', 'Overview', 'Structure', 'Direction', 'Features', 'Technology', 'Details', 'Review']
   const set = <K extends keyof StudioDraft>(key: K, next: StudioDraft[K]) => onChange({ ...value, [key]: next })
-  const canNext = step === 0 ? Boolean(value.projectType) : step === 1 ? Boolean(value.projectName && value.purpose) : true
-  const generate = async () => {
-    const project: Project = { id: makeId('studio'), title: value.projectName || 'Studio project', client: value.organization || 'New client', type: value.projectType || 'Custom project', status: 'Draft', updatedAt: 'Just now', completion: 18, color: '#cbd9e8', originalRequest: value.description || value.purpose || 'Created in Client Studio.', requirements: [{ id: makeId('req'), text: value.purpose || 'Project purpose to be confirmed', classification: value.purpose ? 'Confirmed' : 'Missing', detail: value.purpose ? 'Provided by the client in Client Studio.' : 'No purpose has been provided yet.', approved: Boolean(value.purpose) }, ...value.pages.map((page) => ({ id: makeId('req'), text: `${page} page or view`, classification: 'Confirmed' as const, detail: 'Selected by the client in Client Studio.', approved: true })), ...value.features.map((feature) => ({ id: makeId('req'), text: `${feature} functionality`, classification: 'Suggested' as const, detail: 'Selected as a preference; implementation details remain for freelancer review.', approved: false })), { id: makeId('req'), text: `Content provided by ${value.contentOwner || 'an undecided owner'}`, classification: value.contentOwner ? 'Confirmed' : 'Missing', detail: value.contentOwner ? 'Content responsibility was selected in Client Studio.' : 'Content responsibility still needs a decision.', approved: Boolean(value.contentOwner) }, { id: makeId('req'), text: `Expected deadline: ${value.deadline || 'Not decided'}`, classification: value.deadline ? 'Confirmed' : 'Missing', detail: value.deadline ? 'Timeline preference provided by the client.' : 'No target deadline was provided.', approved: Boolean(value.deadline) }, { id: makeId('req'), text: `Budget range: ${value.budget || 'Not decided'}`, classification: value.budget ? 'Confirmed' : 'Missing', detail: value.budget ? 'Budget preference provided by the client.' : 'No budget range was provided.', approved: Boolean(value.budget) }], questions: ['What should be considered a successful first release?', 'Are there existing brand assets or content sources to use?'], deliverables: ['Structured project specification', 'Design direction', 'Feature and page checklist'] }
-    setIsGenerating(true)
-    try { await onDone(project) } finally { setIsGenerating(false) }
+  const canNext = step === 0 ? Boolean(value.projectType) : step === 1 ? Boolean(value.projectName && value.purpose) : step === 6 ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.freelancerEmail.trim()) : true
+  const sendRequest = async () => {
+    const addRequirement = (text: string, classification: RequirementClass, detail: string): Requirement => ({ id: makeId('req'), text, classification, detail, approved: classification === 'Confirmed' })
+    const requirements: Requirement[] = [
+      addRequirement(value.purpose, 'Confirmed', 'Main purpose provided in Client Studio.'),
+      ...(value.audience ? [addRequirement(`Intended audience: ${value.audience}`, 'Confirmed', 'Audience selected by the client.')] : []),
+      ...value.pages.map((page) => addRequirement(`${page} page or view`, 'Confirmed', 'Selected by the client in Client Studio.')),
+      ...value.features.map((feature) => addRequirement(`${feature} functionality`, 'Suggested', 'Selected as a capability preference; the freelancer should confirm its scope.')),
+      ...(value.theme ? [addRequirement(`Visual direction: ${value.theme}`, 'Confirmed', 'Selected by the client.')] : []),
+      addRequirement(`Visual mode: ${value.mode}; primary color: ${value.primaryColor}`, 'Confirmed', 'Visual preferences selected by the client.'),
+      ...(value.frontend !== 'No preference' ? [addRequirement(`Frontend preference: ${value.frontend}`, 'Confirmed', 'Technical preference provided by the client for freelancer review.')] : []),
+      ...(value.backend !== 'No preference' ? [addRequirement(`Backend preference: ${value.backend}`, 'Confirmed', 'Technical preference provided by the client for freelancer review.')] : []),
+      addRequirement(`Content provided by ${value.contentOwner || 'an undecided owner'}`, value.contentOwner ? 'Confirmed' : 'Missing', value.contentOwner ? 'Content responsibility selected by the client.' : 'Content responsibility still needs a decision.'),
+      addRequirement(`Expected deadline: ${value.deadline || 'Not decided'}`, value.deadline ? 'Confirmed' : 'Missing', value.deadline ? 'Timeline preference provided by the client.' : 'No target deadline was provided.'),
+      addRequirement(`Budget range: ${value.budget || 'Not decided'}`, value.budget ? 'Confirmed' : 'Missing', value.budget ? 'Budget preference provided by the client.' : 'No budget range was provided.'),
+      ...(value.notes ? [addRequirement(`Additional requirement: ${value.notes}`, 'Confirmed', 'Additional details provided by the client.')] : []),
+    ]
+    const project: Project = {
+      id: makeId('studio'), title: value.projectName || 'Studio project', client: value.organization || 'New client',
+      type: value.projectType || 'Custom project', status: 'Draft', updatedAt: 'Just now', completion: 18,
+      color: '#cbd9e8',
+      originalRequest: [
+        `Project type: ${value.projectType}`,
+        `Project name: ${value.projectName}`,
+        `Purpose: ${value.purpose}`,
+        value.audience && `Audience: ${value.audience}`,
+        value.description,
+        value.pages.length ? `Pages or views: ${value.pages.join(', ')}` : '',
+        value.theme && `Visual direction: ${value.theme}`,
+        `Visual mode: ${value.mode}; primary color: ${value.primaryColor}`,
+        value.features.length ? `Requested capabilities: ${value.features.join(', ')}` : '',
+        value.frontend !== 'No preference' && `Frontend preference: ${value.frontend}`,
+        value.backend !== 'No preference' && `Backend preference: ${value.backend}`,
+        `Content owner: ${value.contentOwner || 'Not decided'}`,
+        `Expected deadline: ${value.deadline || 'Not decided'}`,
+        `Budget range: ${value.budget || 'Not decided'}`,
+        value.notes && `Additional requirements: ${value.notes}`,
+      ].filter(Boolean).join('\n\n'),
+      requirements, questions: [], deliverables: ['Client requirements from Client Studio'], clientPhone: value.clientPhone,
+    }
+    setIsSending(true)
+    try { await onDone(project, value.freelancerEmail) } finally { setIsSending(false) }
   }
-  return <div className="content-column studio-column"><section className="page-heading"><div><div className="section-kicker"><span className="sparkle-label"><WandSparkles size={12} /> Client Studio</span></div><h1>Shape the work, your way.</h1><p className="lede">A guided space for getting your ideas out of your head and into a brief.</p></div><span className="autosave"><Check size={14} /> Autosaved</span></section><div className="studio-progress"><div className="progress-line"><span style={{ width: `${(step / (steps.length - 1)) * 100}%` }} /></div>{steps.map((item, index) => <button className={index <= step ? 'active' : ''} key={item} onClick={() => index < step && setStep(index)}><span>{index < step ? <Check size={13} /> : index + 1}</span><small>{item}</small></button>)}</div><AnimatePresence mode="wait"><motion.section key={step} className="panel studio-panel" initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -14 }} transition={{ duration: .25 }}>{step === 0 && <StudioType value={value.projectType} onChange={(next) => set('projectType', next)} />}{step === 1 && <StudioOverview value={value} set={set} />}{step === 2 && <StudioOptions title="What should be part of the experience?" description="Select the pages or views that feel important. You can add detail later." options={studioPages} selected={value.pages} onChange={(next) => set('pages', next)} />}{step === 3 && <StudioDirection value={value} set={set} />}{step === 4 && <StudioOptions title="What should it help people do?" description="Select capabilities, not technical solutions. We’ll keep implementation open for review." options={studioFeatures} selected={value.features} onChange={(next) => set('features', next)} />}{step === 5 && <StudioTech value={value} set={set} />}{step === 6 && <StudioDetails value={value} set={set} />}{step === 7 && <StudioReview value={value} steps={steps} onEdit={setStep} />}</motion.section></AnimatePresence><div className="studio-footer"><button className="quiet-button" onClick={() => step === 0 ? undefined : setStep(step - 1)} disabled={step === 0}><ChevronLeft size={16} /> Previous</button><span>Step {step + 1} of {steps.length}</span>{step < steps.length - 1 ? <button className="primary-button" disabled={!canNext} onClick={() => setStep(step + 1)}>Continue <ChevronRight size={16} /></button> : <button className="primary-button" disabled={isGenerating} onClick={generate}>{isGenerating ? <><UiverseLoader compact /> Generating…</> : <><Sparkles size={16} /> Generate brief</>}</button>}</div></div>
+  return <div className="content-column studio-column"><section className="page-heading"><div><div className="section-kicker"><span className="sparkle-label"><WandSparkles size={12} /> Client Studio</span></div><h1>Shape the work, your way.</h1><p className="lede">A guided space for getting your ideas out of your head and into a brief.</p></div><span className="autosave"><Check size={14} /> Autosaved</span></section><div className="studio-progress"><div className="progress-line"><span style={{ width: `${(step / (steps.length - 1)) * 100}%` }} /></div>{steps.map((item, index) => <button className={index <= step ? 'active' : ''} key={item} onClick={() => index < step && setStep(index)}><span>{index < step ? <Check size={13} /> : index + 1}</span><small>{item}</small></button>)}</div><AnimatePresence mode="wait"><motion.section key={step} className="panel studio-panel" initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -14 }} transition={{ duration: .25 }}>{step === 0 && <StudioType value={value.projectType} onChange={(next) => set('projectType', next)} />}{step === 1 && <StudioOverview value={value} set={set} />}{step === 2 && <StudioOptions title="What should be part of the experience?" description="Select the pages or views that feel important. You can add detail later." options={studioPages} selected={value.pages} onChange={(next) => set('pages', next)} />}{step === 3 && <StudioDirection value={value} set={set} />}{step === 4 && <StudioOptions title="What should it help people do?" description="Select capabilities, not technical solutions. We’ll keep implementation open for review." options={studioFeatures} selected={value.features} onChange={(next) => set('features', next)} />}{step === 5 && <StudioTech value={value} set={set} />}{step === 6 && <StudioDetails value={value} clientEmail={clientEmail} set={set} />}{step === 7 && <StudioReview value={value} clientEmail={clientEmail} steps={steps} onEdit={setStep} />}</motion.section></AnimatePresence><div className="studio-footer"><button className="quiet-button" onClick={() => step === 0 ? undefined : setStep(step - 1)} disabled={step === 0}><ChevronLeft size={16} /> Previous</button><span>Step {step + 1} of {steps.length}</span>{step < steps.length - 1 ? <button className="primary-button" disabled={!canNext} onClick={() => setStep(step + 1)}>Continue <ChevronRight size={16} /></button> : <button className="primary-button" disabled={isSending} onClick={sendRequest}>{isSending ? <><UiverseLoader compact /> Sending…</> : <><Send size={16} /> Send to freelancer</>}</button>}</div></div>
 }
 
 function StudioType({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">01</div><div><h2>What are you making?</h2><p>Choose a starting point. Your answers will shape the questions that follow.</p></div></div><div className="type-grid">{studioTypes.map((type) => { const Icon = studioTypeIcons[type] ?? Puzzle; return <button className={value === type ? 'selected' : ''} key={type} onClick={() => onChange(type)}>{studioTypeImages[type] ? <img className="type-image" src={`/images/${studioTypeImages[type]}.png`} alt="" /> : <span className="type-icon" aria-hidden="true"><Icon size={26} /></span>} <strong>{type}</strong>{value === type && <CheckCircle2 size={17} />}</button> })}</div></div> }
@@ -453,9 +605,9 @@ function StudioOverview({ value, set }: { value: StudioDraft; set: <K extends ke
 function StudioOptions({ title, description, options, selected, onChange }: { title: string; description: string; options: string[]; selected: string[]; onChange: (next: string[]) => void }) { const toggle = (option: string) => onChange(selected.includes(option) ? selected.filter((item) => item !== option) : [...selected, option]); return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">03</div><div><h2>{title}</h2><p>{description}</p></div></div><div className="option-grid">{options.map((option) => <button key={option} className={selected.includes(option) ? 'selected' : ''} onClick={() => toggle(option)}><span className="option-check">{selected.includes(option) && <Check size={13} />}</span><strong>{option}</strong></button>)}</div><button className="undecided-button" onClick={() => onChange([])}><CircleHelp size={15} /> I’m not sure yet</button></div> }
 function StudioDirection({ value, set }: { value: StudioDraft; set: <K extends keyof StudioDraft>(key: K, value: StudioDraft[K]) => void }) { const themes = ['Minimal', 'Modern', 'Editorial', 'Playful', 'Elegant', 'Futuristic']; return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">04</div><div><h2>How should it feel?</h2><p>Choose a direction. This is a preference, not a locked design decision.</p></div></div><div className="theme-grid">{themes.map((theme) => <button className={value.theme === theme ? 'selected' : ''} key={theme} onClick={() => set('theme', theme)}><span className={`theme-preview theme-${theme.toLowerCase()}`} aria-hidden="true"><i /><b>Aa</b><s /><em>Button</em><u /></span><strong>{theme}</strong></button>)}</div><div className="mode-row"><div><label className="field-label">Color mode</label><div className="segmented">{['Light', 'Dark', 'System'].map((mode) => <button className={value.mode === mode ? 'selected' : ''} key={mode} onClick={() => set('mode', mode)}>{mode}</button>)}</div></div><div><label className="field-label">Primary color</label><div className="color-row"><button className="color-choice coral" onClick={() => set('primaryColor', '#d85d38')} /><button className="color-choice navy" onClick={() => set('primaryColor', '#24425b')} /><button className="color-choice green" onClick={() => set('primaryColor', '#718b69')} /><span>{value.primaryColor}</span></div></div></div></div> }
 function StudioTech({ value, set }: { value: StudioDraft; set: <K extends keyof StudioDraft>(key: K, value: StudioDraft[K]) => void }) { return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">06</div><div><h2>Any technology preferences?</h2><p>These are preferences for your freelancer to review, never guarantees.</p></div></div><div className="tech-fields"><SelectField label="Frontend" value={value.frontend} options={['No preference', 'React', 'Vue', 'HTML, CSS & JavaScript']} onChange={(next) => set('frontend', next)} /><SelectField label="Backend" value={value.backend} options={['No preference', 'Node.js', 'Python', 'PHP']} onChange={(next) => set('backend', next)} /></div><button className="recommend-button"><Sparkles size={15} /> Let the freelancer recommend</button></div> }
-function StudioDetails({ value, set }: { value: StudioDraft; set: <K extends keyof StudioDraft>(key: K, value: StudioDraft[K]) => void }) { return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">07</div><div><h2>What else should we know?</h2><p>These details help shape scope, handoff, and expectations without locking technical decisions too early.</p></div></div><div className="studio-fields"><SelectField label="Who provides the content?" value={value.contentOwner || 'Not decided'} options={['Not decided', 'Client', 'Freelancer', 'Shared responsibility']} onChange={(next) => set('contentOwner', next === 'Not decided' ? '' : next)} /><Field label="Expected deadline" placeholder="e.g. March 15, 2027 or Not decided" value={value.deadline} onChange={(next) => set('deadline', next)} /><Field label="Budget range" placeholder="e.g. ₹50,000–₹80,000 or Not decided" value={value.budget} onChange={(next) => set('budget', next)} /><label className="field-label full-span">Additional requirements<textarea className="small-textarea" value={value.notes} onChange={(event) => set('notes', event.target.value)} placeholder="Anything specific you want the freelancer to know..." /></label></div></div> }
+function StudioDetails({ value, clientEmail, set }: { value: StudioDraft; clientEmail: string; set: <K extends keyof StudioDraft>(key: K, value: StudioDraft[K]) => void }) { return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">07</div><div><h2>What else should we know?</h2><p>These details help shape scope, handoff, and expectations without locking technical decisions too early.</p></div></div><div className="studio-fields"><SelectField label="Who provides the content?" value={value.contentOwner || 'Not decided'} options={['Not decided', 'Client', 'Freelancer', 'Shared responsibility']} onChange={(next) => set('contentOwner', next === 'Not decided' ? '' : next)} /><Field label="Expected deadline" placeholder="e.g. March 15, 2027 or Not decided" value={value.deadline} onChange={(next) => set('deadline', next)} /><label className="field-label">Your reply email<input value={clientEmail} readOnly /></label><Field label="Freelancer email" placeholder="freelancer@example.com" value={value.freelancerEmail} onChange={(next) => set('freelancerEmail', next)} /><Field label="Your phone number" placeholder="e.g. +1 555 012 3456" value={value.clientPhone} onChange={(next) => set('clientPhone', next)} /><Field label="Budget range" placeholder="e.g. ₹50,000–₹80,000 or Not decided" value={value.budget} onChange={(next) => set('budget', next)} /><label className="field-label full-span">Additional requirements<textarea className="small-textarea" value={value.notes} onChange={(event) => set('notes', event.target.value)} placeholder="Anything specific you want the freelancer to know..." /></label></div></div> }
 function SelectField({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (value: string) => void }) { return <label className="field-label">{label}<div className="select-wrap"><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option}>{option}</option>)}</select><ChevronDown size={15} /></div></label> }
-function StudioReview({ value, steps, onEdit }: { value: StudioDraft; steps: string[]; onEdit: (index: number) => void }) { const rows = [['Project', value.projectName || 'Not decided'], ['Type', value.projectType || 'Not decided'], ['Purpose', value.purpose || 'Not decided'], ['Pages', value.pages.length ? value.pages.join(', ') : 'Not decided'], ['Direction', value.theme || 'Not decided'], ['Features', value.features.length ? value.features.join(', ') : 'Not decided'], ['Technology', `${value.frontend} / ${value.backend}`], ['Content', value.contentOwner || 'Not decided'], ['Deadline', value.deadline || 'Not decided'], ['Budget', value.budget || 'Not decided']]; return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">08</div><div><h2>Review your direction.</h2><p>Here’s the shape of the project before we turn it into a brief.</p></div></div><div className="review-list">{rows.map(([label, text], index) => <div key={label}><span>{label}</span><strong>{text}</strong><button onClick={() => onEdit(Math.min(index, steps.length - 2))}><Pencil size={14} /></button></div>)}</div><div className="review-note"><Sparkles size={17} /><p><strong>Your brief will keep the distinction clear.</strong><br />Client selections, open decisions, and freelancer recommendations will live in separate lanes.</p></div></div> }
+function StudioReview({ value, clientEmail, steps, onEdit }: { value: StudioDraft; clientEmail: string; steps: string[]; onEdit: (index: number) => void }) { const rows = [['Project', value.projectName || 'Not decided'], ['Type', value.projectType || 'Not decided'], ['Purpose', value.purpose || 'Not decided'], ['Pages', value.pages.length ? value.pages.join(', ') : 'Not decided'], ['Direction', value.theme || 'Not decided'], ['Features', value.features.length ? value.features.join(', ') : 'Not decided'], ['Technology', `${value.frontend} / ${value.backend}`], ['Content', value.contentOwner || 'Not decided'], ['Deadline', value.deadline || 'Not decided'], ['Budget', value.budget || 'Not decided'], ['Freelancer email', value.freelancerEmail || 'Not provided'], ['Reply email', clientEmail], ['Your phone', value.clientPhone || 'Not provided'], ['Additional requirements', value.notes || 'None']]; return <div className="studio-step"><div className="studio-step-heading"><div className="step-number">08</div><div><h2>Review your direction.</h2><p>Here’s the shape of the project before we turn it into a brief.</p></div></div><div className="review-list">{rows.map(([label, text], index) => <div key={label}><span>{label}</span><strong>{text}</strong><button onClick={() => onEdit(Math.min(index, steps.length - 2))}><Pencil size={14} /></button></div>)}</div><div className="review-note"><Sparkles size={17} /><p><strong>Your brief will keep the distinction clear.</strong><br />Client selections, open decisions, and freelancer recommendations will live in separate lanes.</p></div></div> }
 function EmptyState({ text }: { text: string }) { return <div className="empty-state"><CircleHelp size={22} /><p>{text}</p></div> }
 
 export default App

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowUpRight, FilePlus2, PanelLeft } from 'lucide-react'
+import type { ApiUser } from '../../api'
 
 /* ------------------------------------------------------------------ */
 /*  BriefBento: dark overview dashboard for BriefReady.               */
@@ -26,6 +27,7 @@ type BriefBentoProps<T extends BentoProject> = {
   onOpen: (project: T) => void
   onCreate: () => void
   onStudio: () => void
+  role: ApiUser['role']
 }
 
 const ACCENT = '#ff8a5c'
@@ -243,7 +245,7 @@ function Gauge({ counts, total }: { counts: number[]; total: number }) {
   )
 }
 
-export default function BriefBento<T extends BentoProject>({ firstName, projects, onOpen, onCreate, onStudio }: BriefBentoProps<T>) {
+export default function BriefBento<T extends BentoProject>({ firstName, projects, onOpen, onCreate, onStudio, role }: BriefBentoProps<T>) {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     const frame = requestAnimationFrame(() => setReady(true))
@@ -282,8 +284,8 @@ export default function BriefBento<T extends BentoProject>({ firstName, projects
             <p>{today}. Here is where your briefs stand.</p>
           </div>
           <div className="bb-actions">
-            <button type="button" className="bb-btn pri" onClick={onCreate}><FilePlus2 size={16} /> New brief</button>
-            <button type="button" className="bb-btn sec" onClick={onStudio}><PanelLeft size={16} /> Client Studio</button>
+            <button type="button" className="bb-btn pri" onClick={onCreate}><FilePlus2 size={16} /> {role === 'client' ? 'Create project brief' : 'Analyze a brief'}</button>
+            {role === 'client' && <button type="button" className="bb-btn sec" onClick={onStudio}><PanelLeft size={16} /> Client Studio</button>}
           </div>
         </header>
 

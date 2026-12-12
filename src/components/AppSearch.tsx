@@ -2,8 +2,9 @@ import { CircleCheck, FileCheck2, FilePlus2, FolderKanban, LayoutDashboard, Mess
 import { CommandPalette } from './ui/command-palette'
 import type { CommandItem } from './ui/command-palette'
 import type { Project } from '../types'
+import type { ApiUser } from '../api'
 
-type Page = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client studio'
+type Page = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client Studio'
 
 const pages: Array<{ name: Page; icon: typeof FilePlus2; text: string }> = [
   { name: 'Overview', icon: LayoutDashboard, text: 'Your workspace at a glance' },
@@ -11,16 +12,20 @@ const pages: Array<{ name: Page; icon: typeof FilePlus2; text: string }> = [
   { name: 'Clarifications', icon: MessageCircleQuestion, text: 'Questions to resolve' },
   { name: 'Approvals', icon: CircleCheck, text: 'Briefs ready for a decision' },
   { name: 'New brief', icon: FilePlus2, text: 'Turn a request into a brief' },
-  { name: 'Client studio', icon: WandSparkles, text: 'Build a brief step by step' },
+  { name: 'Client Studio', icon: WandSparkles, text: 'Build a brief step by step' },
 ]
 
-export default function AppSearch({ projects, onView, onOpen }: {
+export default function AppSearch({ projects, onView, onOpen, role }: {
   projects: Project[]
   onView: (page: Page) => void
   onOpen: (project: Project) => void
+  role: ApiUser['role']
 }) {
+  const visiblePages = pages.filter(({ name }) => role === 'client'
+    ? name === 'Overview' || name === 'Projects' || name === 'Client Studio'
+    : name !== 'Client Studio')
   const items: CommandItem[] = [
-    ...pages.map(({ name, icon: Icon, text }) => ({
+    ...visiblePages.map(({ name, icon: Icon, text }) => ({
       id: name, group: 'Go to', title: name, subtitle: text,
       icon: <Icon className="size-4" />, onSelect: () => onView(name),
     })),
