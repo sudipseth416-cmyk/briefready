@@ -151,8 +151,10 @@ export function CommandPalette({ items, placeholder = "Type a command or search"
                             <motion.li key={it.id} id={`${uid}-o-${it.id}`} data-i={i} role="option" aria-selected={on} onMouseMove={() => setActive(i)} onClick={() => run(it)}
                               initial={{ opacity: 0, x: reduce ? 0 : -14 }} animate={{ opacity: 1, x: 0 }} transition={{ type: "spring", stiffness: 400, damping: 28, delay: reduce ? 0 : Math.min(i, 8) * 0.02 }}
                               className="relative flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm">
-                              {on && <motion.span layoutId={`${uid}-pill`} transition={{ type: "spring", stiffness: 500, damping: 36 }} className="absolute inset-0 rounded-xl bg-muted ring-1 ring-primary/30" />}
-                              {on && <motion.span layoutId={`${uid}-bar`} transition={{ type: "spring", stiffness: 500, damping: 36 }} className="absolute inset-y-2 left-0 w-1 rounded-full" style={{ background: GRADIENT }} />}
+                              {/* No framer-motion layoutId here: it stops the palette's exit animation from finishing,
+                                  leaving an invisible overlay that blocks every click. */}
+                              {on && <span className="absolute inset-0 rounded-xl bg-muted ring-1 ring-primary/30" />}
+                              {on && <span className="absolute inset-y-2 left-0 w-1 rounded-full" style={{ background: GRADIENT }} />}
                               <span className={cn("relative grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background transition-colors", on && "border-transparent text-[#1a1205]")} style={on ? { background: GRADIENT } : undefined}>{it.icon}</span>
                               <span className="relative min-w-0 flex-1"><span className="block truncate"><Lit text={it.title} idx={idx} /></span>{it.subtitle && <span className="block truncate text-xs text-muted-foreground">{it.subtitle}</span>}</span>
                               {it.shortcut && <kbd className="relative rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">{it.shortcut}</kbd>}
