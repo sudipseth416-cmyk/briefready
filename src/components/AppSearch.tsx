@@ -1,12 +1,16 @@
-import { CircleCheck, FileCheck2, FilePlus2, FolderKanban, LayoutDashboard, MessageCircleQuestion, WandSparkles } from 'lucide-react'
+import { CircleCheck, FileCheck2, FilePlus2, FolderKanban, LayoutDashboard, MessageCircleQuestion, Send, Settings2, WandSparkles } from 'lucide-react'
 import { CommandPalette } from './ui/command-palette'
 import type { CommandItem } from './ui/command-palette'
 import type { Project } from '../types'
 import type { ApiUser } from '../api'
+import { formatWhen } from '../lib/format'
 
-type Page = 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client Studio'
+type Page = 'My requests' | 'Messages' | 'Settings' | 'Overview' | 'Projects' | 'Clarifications' | 'Approvals' | 'New brief' | 'Client Studio'
 
 const pages: Array<{ name: Page; icon: typeof FilePlus2; text: string }> = [
+  { name: 'My requests', icon: FolderKanban, text: 'What you sent and the drafts you received' },
+  { name: 'Messages', icon: Send, text: 'Project conversations' },
+  { name: 'Settings', icon: Settings2, text: 'Name and password' },
   { name: 'Overview', icon: LayoutDashboard, text: 'Your workspace at a glance' },
   { name: 'Projects', icon: FolderKanban, text: 'Board and list of all work' },
   { name: 'Clarifications', icon: MessageCircleQuestion, text: 'Questions to resolve' },
@@ -22,8 +26,8 @@ export default function AppSearch({ projects, onView, onOpen, role }: {
   role: ApiUser['role']
 }) {
   const visiblePages = pages.filter(({ name }) => role === 'client'
-    ? name === 'Overview' || name === 'Projects' || name === 'Client Studio'
-    : name !== 'Client Studio')
+    ? ['My requests', 'Messages', 'Client Studio', 'Settings'].includes(name)
+    : name !== 'Client Studio' && name !== 'My requests')
   const items: CommandItem[] = [
     ...visiblePages.map(({ name, icon: Icon, text }) => ({
       id: name, group: 'Go to', title: name, subtitle: text,
@@ -35,7 +39,7 @@ export default function AppSearch({ projects, onView, onOpen, role }: {
       icon: <FileCheck2 className="size-4" />,
       preview: {
         description: project.originalRequest,
-        details: [['Status', project.status], ['Updated', project.updatedAt]] as [string, string][],
+        details: [['Status', project.status], ['Updated', formatWhen(project.updatedAt)]] as [string, string][],
       },
       onSelect: () => onOpen(project),
     })),

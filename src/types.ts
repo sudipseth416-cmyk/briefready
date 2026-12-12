@@ -25,6 +25,15 @@ export interface Project {
   deliverables: string[]
   clientEmail?: string
   clientPhone?: string
+  shared?: boolean
+  deliverablesDone?: string[]
+}
+
+export interface ProjectDraft {
+  title: string
+  requirements: Array<{ text: string; classification: RequirementClass; detail: string }>
+  questions: string[]
+  deliverables: string[]
 }
 
 export interface StudioDraft {
@@ -57,7 +66,8 @@ export interface ProjectMessage {
   senderName: string
   senderEmail: string
   senderRole: 'freelancer' | 'client'
-  messageType: 'message' | 'approval_request' | 'approval_response'
+  messageType: 'message' | 'draft' | 'approval_request' | 'approval_response'
   body: string
+  draft?: ProjectDraft
   createdAt: string
 }

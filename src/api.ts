@@ -121,7 +121,7 @@ export async function emailProjectInvitation(token: string, freelancerEmail: str
 export async function listProjectMessages(): Promise<ProjectMessage[]> {
   const { data, error } = await getSupabase()
     .from('project_messages')
-    .select('id, project_id, project_title, sender_id, sender_name, sender_email, sender_role, message_type, body, created_at')
+    .select('id, project_id, project_title, sender_id, sender_name, sender_email, sender_role, message_type, body, created_at, draft')
     .order('created_at', { ascending: true })
   throwIfError(error)
   return (data || []).map((row) => ({
@@ -135,6 +135,7 @@ export async function listProjectMessages(): Promise<ProjectMessage[]> {
     messageType: row.message_type as ProjectMessage['messageType'],
     body: String(row.body),
     createdAt: String(row.created_at),
+    draft: (row.draft as ProjectMessage['draft']) || undefined,
   }))
 }
 
@@ -150,6 +151,17 @@ export async function sendProjectMessage(project: Project, sender: ApiUser, body
     body: body.trim(),
   })
   throwIfError(error)
+}
+
+export async function shareProjectDraft(projectId: string) {
+  const { error } = await getSupabase().rpc('share_project_draft', { target_project_id: projectId })
+  throwIfError(error)
+}
+
+export async function saveDeliverables(projectId: string, done: string[]) {
+  const { data, error } = await getSupabase().from('projects').update({ deliverables_done: done, updated_at: new Date().toISOString() }).eq('id', projectId).select('id').maybeSingle()
+  throwIfError(error)
+  if (!data) throw new Error('Unable to save the checklist.')
 }
 
 export async function requestProjectApproval(projectId: string, note = '') {
@@ -190,6 +202,8 @@ function projectFromRow(row: Record<string, unknown>): Project {
     deliverables: Array.isArray(row.deliverables) ? row.deliverables as string[] : [],
     clientEmail: share?.client_email ? String(share.client_email) : undefined,
     clientPhone: share?.client_phone ? String(share.client_phone) : undefined,
+    shared: Boolean(share),
+    deliverablesDone: Array.isArray(row.deliverables_done) ? row.deliverables_done as string[] : [],
     requirements: rows.map((item) => ({
       id: String(item.id),
       text: String(item.text),
@@ -245,19 +259,10 @@ export async function createProject(project: Project, ownerId: string): Promise<
   return { project }
 }
 
+// One database call, so the project and its requirements are saved together or not at all.
 export async function updateProject(project: Project): Promise<{ project: Project }> {
-  const client = getSupabase()
-  const { data, error } = await client.from('projects').update(projectRow(project)).eq('id', project.id).select('id').maybeSingle()
+  const { error } = await getSupabase().rpc('save_project', { project: projectRow(project), items: requirementRows(project) })
   throwIfError(error)
-  if (!data) throw new Error('Project not found or you do not have access to it.')
-
-  const { error: deleteError } = await client.from('requirements').delete().eq('project_id', project.id)
-  throwIfError(deleteError)
-  const requirements = requirementRows(project)
-  if (requirements.length) {
-    const { error: insertError } = await client.from('requirements').insert(requirements)
-    throwIfError(insertError)
-  }
   return { project }
 }
 

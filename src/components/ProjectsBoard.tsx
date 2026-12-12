@@ -11,7 +11,9 @@ const statuses: Array<{ name: ProjectStatus; accent: Accent }> = [
   { name: 'Approved', accent: 'emerald' },
 ]
 
-export default function ProjectsBoard({ projects, onUpdate, children }: {
+export default function ProjectsBoard({ projects, onUpdate, onBlocked, onOpen, children }: {
+  onBlocked: () => void
+  onOpen: (project: Project) => void
   projects: Project[]
   onUpdate: (project: Project) => void
   children: ReactNode // the existing list view
@@ -19,6 +21,7 @@ export default function ProjectsBoard({ projects, onUpdate, children }: {
   // List rows open the actual project. Start here so a click on Projects does
   // not land users on draggable cards that look like navigation targets.
   const [layout, setLayout] = useState<'Board' | 'List'>('List')
+  const [resetKey, setResetKey] = useState(0) // puts a refused card back
 
   // Memoised so the board is only reset when the projects really change
   const columns: KanbanColumn[] = useMemo(() => statuses.map(({ name, accent }) => ({
@@ -41,6 +44,11 @@ export default function ProjectsBoard({ projects, onUpdate, children }: {
         const project = projects.find((item) => item.id === task.id)
         if (project && project.status !== column.id) {
           const status = column.id as ProjectStatus
+          const restricted = (value: ProjectStatus) => value === 'Ready for review' || value === 'Approved'
+          if (project.shared && (restricted(project.status) || restricted(status))) {
+            setTimeout(() => { setResetKey((key) => key + 1); onBlocked() }, 0)
+            continue
+          }
           // Deferred because the board calls onChange in the middle of its own update
           setTimeout(() => onUpdate({
             ...project,
@@ -53,6 +61,17 @@ export default function ProjectsBoard({ projects, onUpdate, children }: {
     }
   }
 
+  // A click (press and release without moving) opens the project; a drag moves the card.
+  const openOnClick = (event: React.PointerEvent) => {
+    const id = (event.target as HTMLElement).closest('[data-kanban-card]')?.getAttribute('data-kanban-card')
+    const project = projects.find((item) => item.id === id)
+    if (!project || event.button !== 0) return
+    const { clientX, clientY } = event
+    window.addEventListener('pointerup', (up) => {
+      if (Math.hypot(up.clientX - clientX, up.clientY - clientY) < 5) onOpen(project)
+    }, { once: true })
+  }
+
   return (
     <>
       <div className="content-column" style={{ paddingBottom: 0, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -61,10 +80,10 @@ export default function ProjectsBoard({ projects, onUpdate, children }: {
         ))}
       </div>
       {layout === 'List' ? children : (
-        <div className="content-column kanban-wrap">
+        <div className="content-column kanban-wrap" onPointerDownCapture={openOnClick}>
           <h1>Project board</h1>
-          <p className="lede" style={{ marginBottom: 24 }}>Drag a card to change its status. Use List view or search to open a project.</p>
-          <KanbanBoard columns={columns} onChange={handleChange} />
+          <p className="lede" style={{ marginBottom: 24 }}>Click a card to open it, or drag it to change its status.</p>
+          <KanbanBoard key={resetKey} columns={columns} onChange={handleChange} />
         </div>
       )}
     </>
